@@ -686,9 +686,28 @@ Section fix_lang.
       iSplit.  
       - iPureIntro. eexists _, _, _. apply fill_prim_step. 
         apply base_prim_step. by eapply call_base_step_intro_no_body.
-      - 
-           
-  Qed.
+      - iIntros (e_t' efs_t σ_t' Hstep).
+        pose proof (prim_step_call_inv P_t K_t f v_t e_t' σ_t σ_t' efs_t) as Hext.
+        pose proof (Hext Hstep) as [Hextsome | Hextnone].
+        --  admit.
+        --  destruct Hextnone .
+            iModIntro. iRight.
+            iExists (fill K_s' (of_call f v_s)), (fill K_s' (apply_func fn_s v_s)), σ_s', σ_s', [].
+            iFrame. iSplit; first done. iSplit.
+            { iPureIntro. by apply fill_prim_step, base_prim_step, call_base_step_intro. }
+            iSplitL "Hstate".
+            { rewrite app_nil_r. iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
+              { apply list_lookup_insert_eq. by eapply lookup_lt_Some. }
+              2: { rewrite list_insert_insert_eq. iFrame. }
+              intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro.
+            }
+            simpl; iSplit; last done.
+            iApply sim_expr_bind. iDestruct ("Hloc" $! Hdef_s) as (fn_t') "[% Hectx]".
+            replace fn_t' with fn_t by naive_solver.
+            iApply (sim_expr_mono with "[-Hval] [Hval]"); last by iApply "Hectx".
+            iIntros (e_t' e_s'). iDestruct 1 as (v_t' v_s' -> ->) "Hval".
+            rewrite sim_expr_eq. by iApply "Hcont".
+  Admitted.
 
   Lemma open_to_closed_call P_t P_s f v_t v_s π:
     is_Some (P_s !! f) →
@@ -701,7 +720,9 @@ Section fix_lang.
     iApply (open_to_closed with "Hloc Hprogs").
     rewrite /prog_rel.
     iDestruct "Hloc" as "#Hloc".
-    iDestruct ("Hloc" $! _ _ Hlook) as (fn_t) "[% Hsim]".
+    iSpecialize ("Hloc" $! _ _).
+    iDestruct "Hloc" as "(Hloc & _)".
+    iDestruct ("Hloc" $! Hlook) as (fn_t) "[% Hsim]".
     iApply (sim_call_inline with "[$] Hval"); eauto.
     iIntros (??) "Hrel". iApply "Hsim". done.
   Qed.
