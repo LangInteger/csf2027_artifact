@@ -29,9 +29,19 @@ Section fix_lang.
   Definition func_rel (fn_t fn_s : func Λ) : PROP :=
     ∀ v_t v_s π, ext_rel π v_t v_s -∗
       (apply_func fn_t v_t) ⪯{π} (apply_func fn_s v_s) {{ ext_rel π }}.
+  Definition ext_func_rel f : PROP :=
+    ∀ v_t v_s π,
+      ext_rel π v_t v_s -∗
+      (∀ vret_s, ⌜after_external vret_s f v_s⌝ →
+         (∃ vret_t, ⌜after_external vret_t f v_t⌝ ∗ ext_rel π vret_t vret_s)).
   Definition prog_rel P_t P_s : PROP :=
-    □ ∀ f fn_s, ⌜P_s !! f = Some fn_s⌝ →
-       ∃ fn_t, ⌜P_t !! f = Some fn_t⌝ ∗ func_rel fn_t fn_s.
+    □ ∀ f fn_s, (
+      ( ⌜P_s !! f = Some fn_s⌝ →
+        ∃ fn_t, ⌜P_t !! f = Some fn_t⌝ ∗ func_rel fn_t fn_s)
+      ∧
+      (⌜P_s !! f = None⌝ →
+        ⌜P_t !! f = None⌝ ∧ ext_func_rel f)
+    ).
   Global Typeclasses Opaque prog_rel.
 
   Global Instance prog_rel_persistent P_t P_s : Persistent (prog_rel P_t P_s).
@@ -45,30 +55,84 @@ Section fix_lang.
     prog_rel (P_t1 ∪ P_t2) (P_s1 ∪ P_s2).
   Proof.
     rewrite /prog_rel.
-    iIntros (?) "#HP1 #HP2 !# %f %fn_s". iSpecialize ("HP1" $! f fn_s).
-    destruct (P_s1 !! f) as [fn_s'|] eqn:Hf_s.
-    - rewrite (lookup_union_Some_l _ _ _ fn_s') //.
-      iIntros ([= ->]). iDestruct ("HP1" $! eq_refl) as (fn_t Hf_t) "Hrel".
-      iExists fn_t. iFrame "Hrel". rewrite (lookup_union_Some_l _ _ _ fn_t) //.
-    - rewrite lookup_union_r //. iClear "HP1". iIntros (Hf_s2).
-      iDestruct ("HP2" $! f fn_s with "[//]") as (fn_t Hf_t) "Hrel".
-      iExists fn_t. iFrame "Hrel". iPureIntro. by apply: lookup_union_Some_r.
+    iIntros (Hdisj) "#Hrel1 #Hrel2 !# %f %fn_s".
+    iSplit.
+    - (* Some case *)
+      iIntros "Hsome".
+      destruct (P_s1 !! f) as [fn_s1|] eqn:Hf1.
+      + (* f ∈ P_s1 *)
+        rewrite (lookup_union_Some_l _ _ _ fn_s1); try auto.
+        iDestruct ("Hrel1" $! f fn_s1) as "(Hrel11 & Hrel12)".
+        iDestruct ("Hrel11" $! Hf1) as "(%fn_t & %Hfsome & Hfrel)".
+        iExists fn_t. iSplit.
+        * rewrite (lookup_union_Some_l _ _ _ fn_t) //.
+        * iDestruct "Hsome" as %Hsome. inversion Hsome. rewrite -H0. auto.
+      + (* f ∉ P_s1, f ∈ P_s2 *)
+        destruct (P_s2 !! f) as [fn_s2|] eqn:Hf2.
+        {
+          rewrite lookup_union_r; [|done].
+          iDestruct ("Hrel2" $! f fn_s2) as "(Hrel21 & Hrel22)".
+          iDestruct ("Hrel21" $! Hf2) as "(%fn_t2 & %Hfsome2 & Hfunc2)".
+          iExists fn_t2. iSplit.
+          * iDestruct ("Hrel1" $! f fn_s2) as "(Hrel11 & Hrel12)".
+            iDestruct ("Hrel12" $! Hf1) as "(%Hptnone & Hextfuncr)".
+            rewrite lookup_union_r; auto.
+          * iDestruct "Hsome" as %Hsome. rewrite Hf2 in Hsome. inversion Hsome. rewrite -H0. auto.
+        }
+        {
+          iDestruct "Hsome" as %Hsome.
+          rewrite lookup_union_Some_raw in Hsome.
+          destruct Hsome as [Hf_s1 | (Hf_s2 & Hf_s3)].
+          ** rewrite Hf1 in Hf_s1. inversion Hf_s1.
+          ** rewrite Hf2 in Hf_s3. inversion Hf_s3.
+        }
+    - (* None case *)
+      iIntros "Hnone".
+      iDestruct "Hnone" as %Hnone.
+      apply lookup_union_None in Hnone as (Hf1 & Hf2).
+      iSpecialize ("Hrel1" $! f fn_s).
+      iDestruct "Hrel1" as "(_ & Hrel1)".
+      iSpecialize ("Hrel2" $! f fn_s).
+      iDestruct "Hrel2" as "(_ & Hrel2)".
+      iDestruct ("Hrel1" $! Hf1) as "[Hnt1 Hext1]".
+      iDestruct ("Hrel2" $! Hf2) as "[Hnt2 Hext2]".
+      iSplit.
+      + rewrite lookup_union_None Hf1 Hf2. iSplit; done. 
+      + done.
   Qed.
 
   (** Typical lemma needed to show [log_rel → ctx_ref]. *)
   Lemma prog_rel_refl_insert P (fname : string) (fn_t fn_s : func Λ) :
     □ func_rel fn_t fn_s -∗
     □ (∀ f fn, ⌜P !! f = Some fn⌝ -∗ func_rel fn fn) -∗
+    □ (∀ f, ⌜P !! f = None⌝ -∗ ext_func_rel f) -∗
     prog_rel (<[fname:=fn_t]> P) (<[fname:=fn_s]> P).
   Proof.
     rewrite /prog_rel.
-    iIntros "#He #Hp !# %f %fn".
-    destruct (decide (f = fname)) as [->|Hne].
-    - rewrite !lookup_insert_eq.
-      iIntros ([= <-]). iExists _. iSplitR; done.
-    - rewrite !lookup_insert_ne //.
-      iIntros (Hf). iExists fn. iSplitR; first done.
-      by iApply "Hp".
+    iIntros "#Hnew #Hrefl #Hextfun !# %f %fn".
+    iSplit.
+    - (* Some case *)
+      iIntros "Hsome".
+      destruct (decide (f = fname)) as [->|Hneq].
+      + (* f = fname *)
+        rewrite !lookup_insert_eq.
+        iExists fn_t. iSplit; [done | ].
+        iDestruct "Hsome" as %Hsome. inversion Hsome. rewrite -H0. auto.
+      + (* f ≠ fname *)
+        rewrite !lookup_insert_ne; [|done|done].
+        iExists fn. iSplit; first done.
+        iApply ("Hrefl" $! f fn). done.
+    - (* None case *)
+      iIntros "Hnone".
+      destruct (decide (f = fname)) as [->|Hneq].
+      + (* f = fname *)
+        rewrite !lookup_insert_eq. iDestruct "Hnone" as %Hnone. inversion Hnone.
+      + (* f ≠ fname *)
+        rewrite !lookup_insert_ne; [|done|done].
+        iSplit.
+        * iDestruct "Hnone" as %Hnone. auto.
+        * iSpecialize ("Hextfun" $! f with "Hnone").
+          auto.
   Qed.
 
   (** Relation on "contexts", lifted from a value relation:

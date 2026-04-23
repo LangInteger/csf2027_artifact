@@ -12,6 +12,8 @@ From simuliris.stacked_borrows Require Export expr_semantics bor_semantics paral
 
 Module bor_lang.
 
+Definition after_external (_ : result) (_ : string) (_ : result) : Prop := False.
+
 (** COMBINED SEMANTICS -------------------------------------------------------*)
 
 Record state := mkState {
@@ -483,22 +485,24 @@ Qed.
 
 Lemma bor_lang_mixin :
   LanguageMixin of_class to_class empty_ectx ectx_compose fill
-    subst_map free_vars apply_func base_step.
+    subst_map free_vars apply_func base_step after_external.
 Proof.
   constructor.
   - apply to_of_class.
   - apply of_to_class.
   - intros p v ???? H%result_base_stuck. rewrite to_of_result in H. congruence.
-  - intros p f v ????. split.
+  - intros p f v ????; split.
     + cbn. inversion 1; subst;
       (rename select (pure_expr_step _ _ _ _ _) into Hstep ||
        rename select (mem_expr_step _ _ _ _ _ _) into Hstep);
       inversion_clear Hstep; subst.
       rewrite ->to_of_result in *.
       simplify_eq.
-      eexists _. eauto.
-    + intros (fn & ? & -> & -> & ->). cbn.
-      constructor; constructor; [done | rewrite to_of_result; eauto].
+      left. eexists _. eauto.
+    + intros [Hknown | Hext].
+      * destruct Hknown as (fn & ? & -> & -> & ->). cbn.
+        constructor; constructor; [done | rewrite to_of_result; eauto].
+      * destruct Hext as (_ & v' & Hafter & _). exfalso. exact Hafter.
   - eapply subst_map_empty.
   - eapply subst_map_subst_map.
   - eapply subst_map_free_vars.

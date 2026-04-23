@@ -555,7 +555,8 @@ Proof.
   iIntros "Hf Hred". iApply target_red_lift_base_step.
   iIntros (?????) "(HP_t & HP_s & Hσ_t & Hσ_s & ?) !>".
   iDestruct (has_prog_has_fun_agree with "HP_t Hf") as %?.
-  iSplitR; first by eauto with base_step.
+  iSplitR.
+  { iPureIntro. econstructor. left. eexists. split; [done|done]. }
   iIntros (e_t' efs σ_t') "%"; inv_base_step.
   iModIntro. by iFrame.
 Qed.
@@ -568,7 +569,8 @@ Proof.
   iIntros "Hf Hred". iApply source_red_lift_base_step.
   iIntros (??????) "[(HP_t & HP_s & Hσ_t & Hσ_s & ?) [% %]] !>".
   iDestruct (has_prog_has_fun_agree with "HP_s Hf") as %?.
-  iExists _, _. iSplit. { simpl. eauto with base_step. }
+  iExists _, _. iSplit.
+  { simpl. econstructor. left. eexists. split; [done|done]. }
   iModIntro. iFrame.
   iApply sheap_inv_pure_prim_step; [done| |done] => ??.
   apply: fill_prim_step. apply: base_prim_step. by constructor.

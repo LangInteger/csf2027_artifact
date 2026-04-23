@@ -632,7 +632,7 @@ Section fix_lang.
     sim_expr Φ π e_t e_s -∗
     csim_expr Φ π e_t e_s.
   Proof.
-    rewrite /prog_rel; iIntros "#Hloc #Hprog Hsim".
+    rewrite /prog_rel. iIntros "#Hloc #Hprog Hsim".
     assert (NonExpansive (sim_expr : expr_rel → thread_id -d> expr_rel)).
     { solve_proper. }
     iApply (csim_expr_coind (sim_expr) with "[] Hsim"); clear Φ π e_t e_s.
@@ -647,33 +647,47 @@ Section fix_lang.
     iDestruct "Hsim" as (f K_t v_t K_s' v_s σ_s') "(% & %Hnfs & Hval & Hstate & Hcont)".
     subst e_t. iRight.
     (* the function is in the source table *)
-    edestruct (@safe_call_in_prg Λ) as (fn_s & Hdef_s); [ |done|].
-    { eapply fill_safe. by eapply pool_safe_threads_safe. }
-
-    (* we prove reducibility and the step case *)
-    iSplit.
-    - iAssert (∃ fn_t, ⌜P_t !! f = Some fn_t⌝)%I as (fn_t) "%".
-      { iDestruct ("Hloc" $! _ _ Hdef_s) as (fn_t) "[% _]"; by eauto. }
-      iPureIntro. eexists _, _, _.
-      by apply fill_prim_step, base_prim_step, call_base_step_intro.
-    - iIntros (e_t' efs_t σ_t' Hstep).
-      apply prim_step_call_inv in Hstep as (fn_t & Hdef & -> & -> & ->).
-      iModIntro. iRight.
-      iExists (fill K_s' (of_call f v_s)), (fill K_s' (apply_func fn_s v_s)), σ_s', σ_s', [].
-      iFrame. iSplit; first done. iSplit.
-      { iPureIntro. by apply fill_prim_step, base_prim_step, call_base_step_intro. }
-      iSplitL "Hstate".
-      { rewrite app_nil_r. iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
-        { apply list_lookup_insert_eq. by eapply lookup_lt_Some. }
-        2: { rewrite list_insert_insert_eq. iFrame. }
-        intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro.
-      }
-      simpl; iSplit; last done.
-      iApply sim_expr_bind. iDestruct ("Hloc" $! _ _ Hdef_s) as (fn_t') "[% Hectx]".
-      replace fn_t' with fn_t by naive_solver.
-      iApply (sim_expr_mono with "[-Hval] [Hval]"); last by iApply "Hectx".
-      iIntros (e_t' e_s'). iDestruct 1 as (v_t' v_s' -> ->) "Hval".
-      rewrite sim_expr_eq. by iApply "Hcont".
+    edestruct (@safe_call_in_prg Λ P_s K_s' e_s σ_s σ_s' f v_s) as [(fn_s & Hdef_s) | (Hnodef_s & v_ret_s & Hafex_s)].
+    * eapply fill_safe. by eapply pool_safe_threads_safe.
+    * auto.
+    * iSpecialize ("Hloc" $! f fn_s). iDestruct "Hloc" as "(Hloc & _)". iSplit.
+      - iAssert (∃ fn_t, ⌜P_t !! f = Some fn_t⌝)%I as (fn_t) "%".
+        { iDestruct ("Hloc" $! Hdef_s) as (fn_t) "[% _]"; by eauto. }
+        iPureIntro. eexists _, _, _.
+        by apply fill_prim_step, base_prim_step, call_base_step_intro.
+      - iIntros (e_t' efs_t σ_t' Hstep).
+        pose proof (prim_step_call_inv P_t K_t f v_t e_t' σ_t σ_t' efs_t) as Hext.
+        pose proof (Hext Hstep) as [Hextsome | Hextnone].
+        --  destruct Hextsome as (fn_t & Hdef & -> & -> & ->).
+            iModIntro. iRight.
+            iExists (fill K_s' (of_call f v_s)), (fill K_s' (apply_func fn_s v_s)), σ_s', σ_s', [].
+            iFrame. iSplit; first done. iSplit.
+            { iPureIntro. by apply fill_prim_step, base_prim_step, call_base_step_intro. }
+            iSplitL "Hstate".
+            { rewrite app_nil_r. iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
+              { apply list_lookup_insert_eq. by eapply lookup_lt_Some. }
+              2: { rewrite list_insert_insert_eq. iFrame. }
+              intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro.
+            }
+            simpl; iSplit; last done.
+            iApply sim_expr_bind. iDestruct ("Hloc" $! Hdef_s) as (fn_t') "[% Hectx]".
+            replace fn_t' with fn_t by naive_solver.
+            iApply (sim_expr_mono with "[-Hval] [Hval]"); last by iApply "Hectx".
+            iIntros (e_t' e_s'). iDestruct 1 as (v_t' v_s' -> ->) "Hval".
+            rewrite sim_expr_eq. by iApply "Hcont".
+        --  destruct Hextnone as (Hextnone1 & Hextnone2).
+            iAssert (∃ fn_t, ⌜P_t !! f = Some fn_t⌝)%I as (fn_t) "%".
+            { iDestruct ("Hloc" $! Hdef_s) as (fn_t) "[% _]"; by eauto. }
+            rewrite Hextnone1 in H2. inversion H2.
+    * iSpecialize ("Hloc" $! f _). iDestruct "Hloc" as "(_ & Hloc)". 
+      iDestruct ("Hloc" $! Hnodef_s) as "(%Hnodef_t & Hextfuncrel)".
+      iSpecialize ("Hextfuncrel" $! v_t v_s π with "Hval"). 
+      iDestruct ("Hextfuncrel" $! v_ret_s Hafex_s) as "(%v_ret_t & %Hafex_t & Hext_rel_ret)".
+      iSplit.  
+      - iPureIntro. eexists _, _, _. apply fill_prim_step. 
+        apply base_prim_step. by eapply call_base_step_intro_no_body.
+      - 
+           
   Qed.
 
   Lemma open_to_closed_call P_t P_s f v_t v_s π:

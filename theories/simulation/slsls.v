@@ -743,16 +743,23 @@ Section fix_lang.
     - iPureIntro. eapply base_prim_reducible. eexists _, _, _.
       by eapply call_base_step_intro.
     - iIntros (e_t' efs σ_t' Hstep). iModIntro.
-      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs) as (fn_t' & Heq & -> & -> & ->);
-        first by rewrite fill_empty.
-      rewrite fill_empty in Hstep. iRight.
-      iExists _, _, _, _, _. iSplit; last iSplit; last iSplitL "SI".
-      + iPureIntro. eapply no_forks_refl.
-      + iPureIntro. eapply base_prim_step, call_base_step_intro, Hsrc.
-      + rewrite app_nil_r. iApply (state_interp_pure_prim_step with "SI"); [done|]. intros ?.
-        eapply fill_prim_step. eapply base_prim_step, call_base_step_intro, Hsrc.
-      + rewrite fill_empty. assert (fn_t' = fn_t) as -> by naive_solver.
-        iSpecialize ("Sim" with "Val"). simpl. iFrame.
+      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs) as Hext.
+      assert (fill empty_ectx (of_call f v_t) = of_call f v_t) as Hfillemp. {
+        rewrite fill_empty. done.
+      }
+      rewrite Hfillemp in Hext. clear Hfillemp. 
+      pose proof (Hext Hstep) as [Hextsome | Hextnone].
+      * destruct Hextsome as (fn_t' & Heq & -> & -> & ->).
+        rewrite fill_empty in Hstep. iRight.
+        iExists _, _, _, _, _. iSplit; last iSplit; last iSplitL "SI".
+        + iPureIntro. eapply no_forks_refl.
+        + iPureIntro. eapply base_prim_step, call_base_step_intro, Hsrc.
+        + rewrite app_nil_r. iApply (state_interp_pure_prim_step with "SI"); [done|]. intros ?.
+          eapply fill_prim_step. eapply base_prim_step, call_base_step_intro, Hsrc.
+        + rewrite fill_empty. assert (fn_t' = fn_t) as -> by naive_solver.
+          iSpecialize ("Sim" with "Val"). simpl. iFrame.
+      * destruct Hextnone as (Hextnone1 & Hextnone2).
+        rewrite Hextnone1 in Htgt. inversion Htgt.
   Qed.
 
   Lemma sim_frame_r e_t e_s R Φ π :

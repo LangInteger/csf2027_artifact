@@ -29,6 +29,7 @@ Section language_mixin.
 
   Context (apply_func : func → val → expr).
   Context (base_step : mixin_prog → expr → state → expr → state → list expr → Prop).
+  Context (after_external : val → string → val → Prop).
 
   Record LanguageMixin := {
     (** Expression classification *)
@@ -41,8 +42,10 @@ Section language_mixin.
       base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs → False;
     mixin_call_base_step p f v σ1 e2 σ2 efs :
       base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ↔
-      ∃ (fn : func),
-        p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = [];
+      (∃ (fn : func),
+        p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = []) ∨
+      (p !! f = None 
+        ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = []);
 
     (** Substitution and free variables *)
     mixin_subst_map_empty e : subst_map ∅ e = e;
@@ -106,10 +109,11 @@ Structure language := Language {
   free_vars : expr → gset string;
   apply_func : func → val → expr;
   base_step : mixin_prog func → expr → state → expr → state → list expr → Prop;
+  after_external : val → string → val → Prop;
 
   language_mixin :
     LanguageMixin (val:=val) of_class to_class empty_ectx comp_ectx fill
-      subst_map free_vars apply_func base_step
+      subst_map free_vars apply_func base_step after_external
 }.
 
 Declare Scope expr_scope.
@@ -118,7 +122,7 @@ Bind Scope expr_scope with expr.
 Declare Scope val_scope.
 Bind Scope val_scope with val.
 
-Arguments Language {expr _ _ _ _ _ _ _ _ _ _ free_vars apply_func base_step}.
+Arguments Language {expr _ _ _ _ _ _ _ _ _ _ free_vars apply_func base_step after_external}.
 Arguments of_class {_} _.
 Arguments to_class {_} _.
 Arguments empty_ectx {_}.
@@ -128,6 +132,7 @@ Arguments subst_map {_}.
 Arguments free_vars {_}.
 Arguments apply_func {_}.
 Arguments base_step {_} _ _ _ _ _ _.
+Arguments after_external {_} _ _ _.
 
 Definition expr_class (Λ : language) := mixin_expr_class Λ.(val).
 (* A [Definition] throws off Coq's "old" ("tactic") unification engine *)
@@ -176,7 +181,8 @@ Section language.
   Proof. apply language_mixin. Qed.
   Lemma call_base_step p f v σ1 e2 σ2 efs :
     base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ↔
-    ∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil.
+    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil).
   Proof. apply language_mixin. Qed.
 
   Lemma subst_map_empty e :
@@ -235,12 +241,18 @@ Section language.
   Qed.
   Lemma call_base_step_inv p f v σ1 e2 σ2 efs :
     base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs →
-    ∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil.
+    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil).
   Proof. eapply call_base_step. Qed.
   Lemma call_base_step_intro p f v fn σ1 :
     p !! f = Some fn →
     base_step p (of_call f v) σ1 (apply_func fn v) σ1 [].
-  Proof. intros ?. eapply call_base_step; eexists; eauto. Qed.
+  Proof. intros ?. apply call_base_step. left. eexists; eauto. Qed.
+  Lemma call_base_step_intro_no_body p f v v' σ1 :
+    p !! f = None →
+    after_external v' f v →
+    base_step p (of_call f v) σ1 (of_val v') σ1 [].
+  Proof. intros ? ?. apply call_base_step. right. eexists; eauto. Qed.
 
   Definition base_reducible (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
     ∃ e' σ' efs, base_step p e σ e' σ' efs.
@@ -464,7 +476,8 @@ Section language.
 
   Lemma prim_step_call_inv p K f v e' σ σ' efs :
     prim_step p (fill K (of_call f v)) σ e' σ' efs →
-    ∃ fn, p !! f = Some fn ∧ e' = fill K (apply_func fn v) ∧ σ' = σ ∧ efs = [].
+    (∃ fn, p !! f = Some fn ∧ e' = fill K (apply_func fn v) ∧ σ' = σ ∧ efs = []) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e' = fill K (of_class (ExprVal v')) ∧ σ' = σ ∧ efs = []).
   Proof.
     intros (K' & e1 & e2 & Hctx & -> & Hstep)%prim_step_inv.
     eapply step_by_val in Hstep as H'; eauto; last apply to_val_of_call.
@@ -473,8 +486,11 @@ Section language.
     destruct (fill_class K'' e1) as [->|Hval].
     - apply is_call_is_class. erewrite of_to_call_flip; eauto.
     - rewrite fill_empty in Hctx. subst e1.
-      apply call_base_step_inv in Hstep as (fn & ? & -> & -> & ->).
-      exists fn. rewrite -fill_comp fill_empty. naive_solver.
+      apply call_base_step_inv in Hstep as [Hknown | Hext].
+      + destruct Hknown as (fn & ? & -> & -> & ->).
+        left. exists fn. rewrite -fill_comp fill_empty. naive_solver.
+      + destruct Hext as (Hnone & v' & Hafter & -> & -> & ->).
+        right. split; [done|]. exists v'. rewrite -fill_comp fill_empty. naive_solver.
     - unfold is_Some in Hval. erewrite val_base_stuck in Hval; naive_solver.
   Qed.
 
@@ -766,21 +782,38 @@ Section language.
     by eapply pool_steps_trans.
   Qed.
 
+  Lemma to_val_fill_of_call (K : ectx Λ) (f : string) (v : val Λ) :
+    to_val (fill K (of_call f v)) = None.
+  Proof.
+    destruct (to_val (fill K (of_call f v))) eqn:Hval.
+    - assert (is_Some (to_val (fill K (of_call f v)))) as Hval'.
+      { rewrite Hval. done. }
+      pose proof (fill_val K (of_call f v) Hval') as [v' Hval''].
+      unfold to_val in Hval''.
+      unfold of_call in Hval''. 
+      rewrite to_of_class in Hval''.
+      inversion Hval''.
+    - reflexivity.
+  Qed.
+
   Lemma pool_safe_call_in_prg p K T T' i I σ σ' f v:
     pool_safe p T σ →
     pool_steps p T σ I T' σ' →
     T' !! i = Some (fill K (of_call f v)) →
-    ∃ fn', p !! f = Some fn'.
+    (∃ fn', p !! f = Some fn') \/ (p !! f = None ∧ ∃ v', after_external v' f v).
   Proof.
-    destruct (p !! f) as [fn'|] eqn: Hloook; first by eauto.
-    intros Hsafe Hsteps Hlook. exfalso.
-    apply Hsafe in Hsteps. apply Hsteps in Hlook.
-    apply fill_not_stuck in Hlook as [Hval | Hred].
-    - rewrite to_val_of_call in Hval. destruct Hval as [? [=]].
-    - destruct Hred as (e'' & σ'' & efs & Hstep).
-      pose proof (prim_step_call_inv p empty_ectx f v e'' σ' σ'' efs) as Hinv.
-      rewrite fill_empty in Hinv.
-      eapply Hinv in Hstep as (x_f & e_f & Hprg & _); naive_solver.
+    destruct (p !! f) as [fn'|] eqn:Hpf.
+    - left; eauto.
+    - intros Hsafe Hsteps Hlook. right. split; first done.
+      specialize (Hsafe _ _ _ Hsteps) as Hnstuck.
+      specialize (Hnstuck _ i Hlook) as [Hval | Hred].
+      + destruct Hval as [? Hval']. 
+        pose proof (to_val_fill_of_call K f v) as Hofcall.
+        rewrite Hofcall in Hval'. inversion Hval'.
+      + destruct Hred as (e'' & σ'' & efs & Hprim).
+        pose proof (prim_step_call_inv p K f v e'' σ' σ'' efs Hprim) as [Hknown | [Hnone [v' [Hafter [Heq1 [Heq2 Heq3]]]]]].
+        * rewrite Hpf in Hknown. destruct Hknown as (? & ? & ? & ? & ?). congruence.
+        * exists v'. auto.
   Qed.
 
   (** Some theory for sub-pools
@@ -973,7 +1006,7 @@ Section language.
   Lemma safe_call_in_prg p K e σ σ' f v:
     safe p e σ →
     steps_no_fork p e σ (fill K (of_call f v)) σ' →
-    ∃ fn, p !! f = Some fn.
+    (∃ fn, p !! f = Some fn) \/ (p !! f = None ∧ ∃ v', after_external v' f v).
   Proof.
     intros H1 (I & Hsteps)%no_forks_pool_steps_single_thread.
     eapply (pool_safe_call_in_prg _ _ _ _ 0) in Hsteps; eauto.

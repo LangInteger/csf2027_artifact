@@ -58,6 +58,8 @@ Inductive val :=
   | InjLV (v : val)
   | InjRV (v : val).
 
+Parameter after_external : val → fname → val → Prop.
+
 Inductive expr :=
   (* Values *)
   | Val (v : val)
@@ -916,9 +918,10 @@ Inductive base_step (P : prog) : expr → state → expr → state → list expr
       σ.(heap) !! l = Some (WSt, v) →
       base_step P (Store Na2Ord (Val $ LitV $ LitLoc l) (Val v')) σ
                 (Val $ LitV LitUnit) (state_upd_heap <[l:=(RSt 0, v')]> σ) []
-  | CallS f v fn σ :
-     P !! f = Some fn →
-     base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ (apply_func fn v) σ [].
+  | CallS f v σ e' :
+    ((∃ fn, P !! f = Some fn ∧ e' = apply_func fn v) ∨
+    (P !! f = None ∧ ∃ v', after_external v' f v ∧ e' = Val v')) →
+    base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ e' σ [].
 
 
 Definition of_class (m : mixin_expr_class val) : expr :=
@@ -1255,15 +1258,25 @@ Qed.
 
 Lemma simp_lang_mixin :
   LanguageMixin of_class to_class empty_ectx ectx_compose fill
-    subst_map free_vars apply_func base_step.
+    subst_map free_vars apply_func base_step after_external.
 Proof.
   constructor.
   - apply to_of_class.
   - apply of_to_class.
   - intros p v ???? H%val_base_stuck. cbn in H. congruence.
-  - intros p f v ????. split.
-    + cbn. inversion 1; subst. eexists _. eauto.
-    + intros (fn & ? & -> & -> & ->). cbn. by constructor.
+  - intros p f v ????; split.
+    + cbn. inversion 1; subst.
+      match goal with
+      | Hcall : _ |- _ =>
+          destruct Hcall as [[fn [Hpf Heq]] | [Hnone [v' [Hafter Heq]]]]
+      end.
+      * left. exists fn. subst. eauto.
+      * right. split; [done|]. exists v'. subst. eauto.
+    + intros [Hknown | Hext].
+      * destruct Hknown as (fn & Hpf & -> & -> & ->). cbn.
+        econstructor. left. eexists. split; [done|done].
+      * destruct Hext as (Hnone & v' & Hafter & -> & -> & ->). cbn.
+        econstructor. right. split; [done|]. eexists. eauto.
   - eapply subst_map_empty.
   - eapply subst_map_subst_map.
   - eapply subst_map_free_vars.
