@@ -324,34 +324,42 @@ Section adequacy_statement.
       ext_rel 0 u u ∗
       (* Logically related values are observationally related *)
       ∀ v_s v_t, ext_rel 0 v_t v_s -∗ ⌜O v_t v_s⌝) →
+    p_s !! main <> None →
     prog_ref p_t p_s.
   Proof.
-    intros Hsat σ_t σ_s HI Hsafe.
+    intros Hsat Hps_main_exist σ_t σ_s HI Hsafe.
     eapply (safe_call_in_prg p_s empty_ectx _ _ _ main) in Hsafe as Hlook; last (rewrite fill_empty; constructor).
-    destruct Hlook as (fn_s & Hlook).
-    eapply (sat_forall _ σ_t) in Hsat.
-    eapply (sat_forall _ σ_s) in Hsat.
-    eapply sat_wand in Hsat; [| by iPureIntro].
-    eapply sat_bupd in Hsat.
-    eapply sat_exists in Hsat as [simG Hsat].
-    assert (msim (sat:=sat_frame (sat:=sat) ((∀ v_s v_t : val Λ, ext_rel 0 v_t v_s -∗ ⌜O v_t v_s⌝))) p_t p_s [of_call main u] σ_t [of_call main u] σ_s ∅) as Hsim.
-    { rewrite /msim /sat_frame. eapply sat_mono, Hsat.
-      iIntros "(Hloc & SI & Hprogs & Hunit & $)". iFrame.
-      iSplit; first by iPureIntro; intros ??; set_solver.
-      simpl. iSplit; last done.
-      iApply (open_to_closed_call with "Hloc Hprogs Hunit"); eauto.  }
-    split; last split.
-    - intros Hfair. eapply (msim_fair_divergence (sat:=sat_frame _)); eauto.
-    - intros v_t T_t σ_t' J Hsteps.
-      eapply msim_return in Hsim as (T_s & σ_s' & J' & U & Hsteps' & _ & Hvals); eauto.
-      destruct (Hvals 0 v_t) as (v_s & Hlook' & Hsat'); first done.
-      destruct T_s as [|? T_s]; first done.
-      simpl in Hlook'. injection Hlook' as [= ->].
-      exists v_s, T_s, σ_s', J'. split; first done.
-      rewrite /sat_frame in Hsat'.
-      eapply sat_mono in Hsat'; first by eapply sat_elim.
-      iIntros "(H1 & H2 & H3)". by iApply "H1".
-    - eapply (msim_safety (sat:=sat_frame _)); eauto.
+    destruct Hlook as [Hlookexists | Hlooknone].
+    {
+      destruct Hlookexists as (fn_s & Hlook).
+      eapply (sat_forall _ σ_t) in Hsat.
+      eapply (sat_forall _ σ_s) in Hsat.
+      eapply sat_wand in Hsat; [| by iPureIntro].
+      eapply sat_bupd in Hsat.
+      eapply sat_exists in Hsat as [simG Hsat].
+      assert (msim (sat:=sat_frame (sat:=sat) ((∀ v_s v_t : val Λ, ext_rel 0 v_t v_s -∗ ⌜O v_t v_s⌝))) p_t p_s [of_call main u] σ_t [of_call main u] σ_s ∅) as Hsim.
+      { rewrite /msim /sat_frame. eapply sat_mono, Hsat.
+        iIntros "(Hloc & SI & Hprogs & Hunit & $)". iFrame.
+        iSplit; first by iPureIntro; intros ??; set_solver.
+        simpl. iSplit; last done.
+        iApply (open_to_closed_call with "Hloc Hprogs Hunit"); eauto.  }
+      split; last split.
+      - intros Hfair. eapply (msim_fair_divergence (sat:=sat_frame _)); eauto.
+      - intros v_t T_t σ_t' J Hsteps.
+        eapply msim_return in Hsim as (T_s & σ_s' & J' & U & Hsteps' & _ & Hvals); eauto.
+        destruct (Hvals 0 v_t) as (v_s & Hlook' & Hsat'); first done.
+        destruct T_s as [|? T_s]; first done.
+        simpl in Hlook'. injection Hlook' as [= ->].
+        exists v_s, T_s, σ_s', J'. split; first done.
+        rewrite /sat_frame in Hsat'.
+        eapply sat_mono in Hsat'; first by eapply sat_elim.
+        iIntros "(H1 & H2 & H3)". by iApply "H1".
+      - eapply (msim_safety (sat:=sat_frame _)); eauto.
+    }
+    {
+      destruct Hlooknone as (fn_s & Hlook).
+      congruence.
+    }
 Qed.
 
 End adequacy_statement.

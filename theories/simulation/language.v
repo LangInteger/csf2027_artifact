@@ -48,10 +48,10 @@ Section language_mixin.
         ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = []);
 
     (** external call should be deterministic *)
-    mixin_after_external_det f v v1 v2 :
+    (* mixin_after_external_det f v v1 v2 :
       after_external v1 f v →
       after_external v2 f v →
-      v1 = v2;
+      v1 = v2; *)
 
     (** Substitution and free variables *)
     mixin_subst_map_empty e : subst_map ∅ e = e;
