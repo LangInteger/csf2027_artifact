@@ -556,9 +556,21 @@ Proof.
   iIntros (?????) "(HP_t & HP_s & Hσ_t & Hσ_s & ?) !>".
   iDestruct (has_prog_has_fun_agree with "HP_t Hf") as %?.
   iSplitR.
-  { iPureIntro. econstructor. left. eexists. split; [done|done]. }
-  iIntros (e_t' efs σ_t') "%"; inv_base_step.
-  iModIntro. by iFrame.
+  { iPureIntro. econstructor. eexists _, _. econstructor. left. eexists.
+    by eauto with base_step. 
+  }
+  iIntros (e_t' efs σ_t') "%Hbs". inv_base_step.
+  destruct H6 as [Hbsinlinefunc | Hbsextfunc].
+  {
+    destruct Hbsinlinefunc as (fn' & Hptsome & Het').
+    rewrite Het'.
+    rewrite Hptsome in H. inversion H. rewrite -H1.
+    iModIntro. by iFrame.
+  }
+  {
+    destruct Hbsextfunc as (Hptnone & Hafterext).
+    rewrite H in Hptnone. discriminate Hptnone.
+  }
 Qed.
 
 Lemma source_red_call π f fn v Ψ :
@@ -570,10 +582,13 @@ Proof.
   iIntros (??????) "[(HP_t & HP_s & Hσ_t & Hσ_s & ?) [% %]] !>".
   iDestruct (has_prog_has_fun_agree with "HP_s Hf") as %?.
   iExists _, _. iSplit.
-  { simpl. econstructor. left. eexists. split; [done|done]. }
+  { iPureIntro. econstructor. left. eexists.
+    by eauto with base_step. 
+  }
   iModIntro. iFrame.
   iApply sheap_inv_pure_prim_step; [done| |done] => ??.
-  apply: fill_prim_step. apply: base_prim_step. by constructor.
+  apply: fill_prim_step. apply: base_prim_step. 
+  econstructor. left. eexists. by eauto with base_step.
 Qed.
 
 (** Call lemmas for sim *)
@@ -638,9 +653,11 @@ Proof.
 
   iDestruct (has_prog_has_fun_agree with "HP_s Hrec") as %?.
   iFrame. iSplitR; [done|].
-  iSplitR; [by eauto with base_step|].
+  iSplitR.
+  { iPureIntro. eauto with base_step. }
   iApply sheap_inv_pure_prim_step; [done| |done] => ??.
-  apply: fill_prim_step. apply: base_prim_step. by constructor.
+  apply: fill_prim_step. apply: base_prim_step. econstructor. 
+  left. eexists. by eauto with base_step.
 Qed.
 
 Lemma sim_rec_while {b_s c_s v_t} (inv : val → iProp Σ) (fn_t : func) Ψ rec_n π :
@@ -657,15 +674,24 @@ Proof.
   iSpecialize ("Hstep" with "Hinv").
 
   iDestruct (has_prog_has_fun_agree with "HP_t Hrec") as %?.
-  iModIntro. iSplitR; first by eauto with base_step.
+  iModIntro. iSplitR.
+  { iPureIntro. econstructor. eexists _, _. econstructor. left. eauto with base_step. }
   iIntros (e_t' efs σ_t') "%Hhead"; inv_base_step.
-  iModIntro.
-  assert (∃ e_s' σ_s', base_step P_s (while: c_s do b_s od ) σ_s e_s' σ_s' []) as (e_s' & σ_s' & Hred).
-  { eauto with base_step. }
-  iExists e_s', σ_s'. inv_base_step. iFrame. iSplitR; [done|].
-  iSplitR; [by eauto with base_step|].
-  iApply sheap_inv_pure_prim_step; [done| |done] => ??.
-  apply: fill_prim_step. apply: base_prim_step. by constructor.
+  destruct H8 as [Hbsinlinefunc | Hbsextfunc].
+  {
+    destruct Hbsinlinefunc as (fn' & Hptsome & Het').
+    iModIntro.
+    assert (∃ e_s' σ_s', base_step P_s (while: c_s do b_s od ) σ_s e_s' σ_s' []) as (e_s' & σ_s' & Hred).
+    { eauto with base_step. }
+    iExists e_s', σ_s'. inv_base_step. iFrame. iSplitR; [done|].
+    iSplitR; [by eauto with base_step|].
+    iApply sheap_inv_pure_prim_step; [done| |done] => ??.
+    apply: fill_prim_step. apply: base_prim_step. by constructor.
+  }
+  {
+    destruct Hbsextfunc as (Hptnone & Hafterext).
+    rewrite Hptnone in H1. discriminate H1.
+  }
 Qed.
 
 Lemma sim_rec_rec {v_t v_s} (inv : val → val → iProp Σ) (fn_t fn_s : func)  Ψ rec_t rec_s π :
@@ -686,15 +712,35 @@ Proof.
 
   iDestruct (has_prog_has_fun_agree with "HP_t Hrec_t") as %?.
   iDestruct (has_prog_has_fun_agree with "HP_s Hrec_s") as %?.
-  iModIntro. iSplitR; first by eauto with base_step.
+  iModIntro. iSplitR.
+  { iPureIntro. econstructor. eexists _, _. econstructor. left. eauto with base_step. }
   iIntros (e_t' efs σ_t') "%Hhead"; inv_base_step.
-  iModIntro.
-  assert (∃ e_s' σ_s', base_step P_s (Call f#rec_s v_s') σ_s e_s' σ_s' []) as (e_s' & σ_s' & Hred).
-  { eauto with base_step. }
-  iExists e_s', σ_s'. inv_base_step. iFrame.
-  iSplitR; [done|].
-  iSplitR; [by eauto with base_step|].
-  iApply sheap_inv_pure_prim_step; [done| |done] => ??.
-  apply: fill_prim_step. apply: base_prim_step. by constructor.
+  destruct H9 as [Hbsinlinefunc | Hbsextfunc].
+  {
+    destruct Hbsinlinefunc as (fn' & Hptsome & Het').
+    iModIntro.
+    assert (∃ e_s' σ_s', base_step P_s (Call f#rec_s v_s') σ_s e_s' σ_s' []) as (e_s' & σ_s' & Hred).
+    { eexists _, _. econstructor. left. eexists. eauto with base_step. }
+    iExists e_s', σ_s'. inv_base_step. 
+    destruct H8 as [Hbsinlinefunc1 | Hbsextfunc1].
+    {
+      destruct Hbsinlinefunc1 as (fn1' & Hptsome1 & Het1').
+      rewrite Hptsome1 in H2. inversion H2. rewrite H4 in Het1'. rewrite Het1'.
+      iFrame.
+      iSplitR; [done|].
+      iSplitR. { iPureIntro. econstructor. left. eexists. rewrite -H4. by eauto with base_step. }
+      iApply sheap_inv_pure_prim_step; [done| |done] => ??.
+      apply: fill_prim_step. apply: base_prim_step. econstructor. left.
+      eexists. rewrite -H4. by eauto with base_step.
+    }
+    {
+      destruct Hbsextfunc1 as (Hptnone & Hafterext).
+      rewrite Hptnone in H2. discriminate H2.
+    }
+  }
+  {
+    destruct Hbsextfunc as (Hptnone & Hafterext).
+    rewrite Hptnone in H1. discriminate H1.
+  }
 Qed.
 End lifting.
