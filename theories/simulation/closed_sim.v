@@ -668,7 +668,7 @@ Section fix_lang.
               { apply list_lookup_insert_eq. by eapply lookup_lt_Some. }
               2: { rewrite list_insert_insert_eq. iFrame. }
               intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro.
-            }
+            } 
             simpl; iSplit; last done.
             iApply sim_expr_bind. iDestruct ("Hloc" $! Hdef_s) as (fn_t') "[% Hectx]".
             replace fn_t' with fn_t by naive_solver.
@@ -689,24 +689,34 @@ Section fix_lang.
       - iIntros (e_t' efs_t σ_t' Hstep).
         pose proof (prim_step_call_inv P_t K_t f v_t e_t' σ_t σ_t' efs_t) as Hext.
         pose proof (Hext Hstep) as [Hextsome | Hextnone].
-        --  admit.
-        --  destruct Hextnone .
+        --  destruct Hextsome as (fn & Hdef_t & _).
+            rewrite Hdef_t in Hnodef_t. inversion Hnodef_t.
+        --  destruct Hextnone as (Hextnone & v_ret_t' & Hafex_t' & Het' & Hsigma_t & Hefs_t). 
+            rewrite Hsigma_t. rewrite Hefs_t. rewrite Het'.
             iModIntro. iRight.
-            iExists (fill K_s' (of_call f v_s)), (fill K_s' (apply_func fn_s v_s)), σ_s', σ_s', [].
+            iExists (fill K_s' (of_call f v_s)), (fill K_s' (of_val v_ret_s)), σ_s', σ_s', [].
             iFrame. iSplit; first done. iSplit.
-            { iPureIntro. by apply fill_prim_step, base_prim_step, call_base_step_intro. }
+            { iPureIntro. by apply fill_prim_step, base_prim_step, call_base_step_intro_no_body. }
             iSplitL "Hstate".
             { rewrite app_nil_r. iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
               { apply list_lookup_insert_eq. by eapply lookup_lt_Some. }
               2: { rewrite list_insert_insert_eq. iFrame. }
-              intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro.
+              intros σ_s''. eapply fill_prim_step, fill_prim_step. by eapply base_prim_step, call_base_step_intro_no_body.
             }
             simpl; iSplit; last done.
-            iApply sim_expr_bind. iDestruct ("Hloc" $! Hdef_s) as (fn_t') "[% Hectx]".
-            replace fn_t' with fn_t by naive_solver.
-            iApply (sim_expr_mono with "[-Hval] [Hval]"); last by iApply "Hectx".
-            iIntros (e_t' e_s'). iDestruct 1 as (v_t' v_s' -> ->) "Hval".
-            rewrite sim_expr_eq. by iApply "Hcont".
+            assert (of_class (ExprVal v_ret_t') = of_val v_ret_t') as Hofval_t. {
+              unfold of_val. auto.
+            }
+            rewrite Hofval_t.
+            iSpecialize ("Hcont" with "Hext_rel_ret"). rewrite sim_expr_eq. 
+            assert (v_ret_t = v_ret_t') as Hv_ret. {
+              (* should be provable from the assumtpion that extcall
+                is deterministic, but there is a problem of = and at_external
+                see mixin_after_external_det
+              *)
+              admit.
+            }
+            rewrite Hv_ret. by iApply "Hcont".
   Admitted.
 
   Lemma open_to_closed_call P_t P_s f v_t v_s π:
