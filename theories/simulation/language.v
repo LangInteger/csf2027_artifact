@@ -30,6 +30,7 @@ Section language_mixin.
   Context (apply_func : func → val → expr).
   Context (base_step : mixin_prog → expr → state → expr → state → list expr → Prop).
   Context (after_external : val → string → val → Prop).
+  Context (non_pointer : val → Prop).
 
   Record LanguageMixin := {
     (** Expression classification *)
@@ -116,6 +117,7 @@ Structure language := Language {
   apply_func : func → val → expr;
   base_step : mixin_prog func → expr → state → expr → state → list expr → Prop;
   after_external : val → string → val → Prop;
+  non_pointer: val → Prop;
 
   language_mixin :
     LanguageMixin (val:=val) of_class to_class empty_ectx comp_ectx fill
@@ -128,7 +130,7 @@ Bind Scope expr_scope with expr.
 Declare Scope val_scope.
 Bind Scope val_scope with val.
 
-Arguments Language {expr _ _ _ _ _ _ _ _ _ _ free_vars apply_func base_step after_external}.
+Arguments Language {expr _ _ _ _ _ _ _ _ _ _ free_vars apply_func base_step after_external non_pointer}.
 Arguments of_class {_} _.
 Arguments to_class {_} _.
 Arguments empty_ectx {_}.
@@ -139,6 +141,7 @@ Arguments free_vars {_}.
 Arguments apply_func {_}.
 Arguments base_step {_} _ _ _ _ _ _.
 Arguments after_external {_} _ _ _.
+Arguments non_pointer {_} _.
 
 Definition expr_class (Λ : language) := mixin_expr_class Λ.(val).
 (* A [Definition] throws off Coq's "old" ("tactic") unification engine *)

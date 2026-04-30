@@ -691,7 +691,7 @@ Section fix_lang.
         pose proof (Hext Hstep) as [Hextsome | Hextnone].
         --  destruct Hextsome as (fn & Hdef_t & Hrest).
             rewrite Hnodef_t in Hdef_t. inversion Hdef_t.
-            Unshelve.
+            (* Unshelve. *)
         --  destruct Hextnone as (Hextnone & v_ret_t' & Hafex_t' & Het' & Hsigma_t & Hefs_t). 
             rewrite Hsigma_t. rewrite Hefs_t. rewrite Het'.
             iModIntro. iRight.

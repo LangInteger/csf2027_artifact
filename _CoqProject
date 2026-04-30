@@ -11,6 +11,7 @@ theories/logic/satisfiable.v
 theories/simulation/language.v
 theories/simulation/fairness.v
 theories/simulation/behavior.v
+theories/simulation/behavior_extn.v
 theories/simulation/simulation.v
 theories/simulation/slsls.v
 theories/simulation/closed_sim.v
