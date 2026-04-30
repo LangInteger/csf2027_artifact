@@ -54,6 +54,9 @@ Section language_mixin.
       after_external v2 f v →
       v1 = v2;
 
+    mixin_non_pointer_det v:
+      non_pointer v = True \/ non_pointer v = False;
+
     (** Substitution and free variables *)
     mixin_subst_map_empty e : subst_map ∅ e = e;
     mixin_subst_map_subst_map xs ys e :
@@ -121,7 +124,7 @@ Structure language := Language {
 
   language_mixin :
     LanguageMixin (val:=val) of_class to_class empty_ectx comp_ectx fill
-      subst_map free_vars apply_func base_step after_external
+      subst_map free_vars apply_func base_step after_external non_pointer
 }.
 
 Declare Scope expr_scope.

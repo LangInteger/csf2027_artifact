@@ -16,7 +16,7 @@ We model external function call via:
 We record completed external function calls as a trace of events [(fn,arg,ret)].
 *)
 
-Section beh_extn.
+Section beh.
   Context {Λ : language}.
 
   Variable (I : state Λ → state Λ → Prop).
@@ -24,7 +24,7 @@ Section beh_extn.
   Variable (O : val Λ → val Λ → Prop).
 
   (** * "Whole-program refinement", stated in a constructive way. *)
-  Definition prog_ref_extn (p_t p_s : prog Λ) :=
+  Definition prog_ref (p_t p_s : prog Λ) :=
     ∀ σ_t σ_s, I σ_t σ_s → safe p_s (of_call main u) σ_s →
     (* divergent case *)
     (fair_div p_t [of_call main u] σ_t → fair_div p_s [of_call main u] σ_s) ∧
@@ -125,7 +125,7 @@ Section beh_extn.
       has_beh p T σ (beh_ext_prepend (ExtEvent fn arg ret) b).
 
   (** analogous to [behavior.prog_ref_alt]) *)
-  Definition prog_ref_alt_extn (p_t p_s : prog Λ) :=
+  Definition prog_ref_alt (p_t p_s : prog Λ) :=
     ∀ σ_t σ_s b_t,
       I σ_t σ_s →
       has_beh p_t [of_call main u] σ_t b_t →
@@ -185,7 +185,7 @@ Section beh_extn.
 
 
   Lemma prog_ref_to_alt p_t p_s :
-    prog_ref_extn p_t p_s → prog_ref_alt_extn p_t p_s.
+    prog_ref p_t p_s → prog_ref_alt p_t p_s.
   Proof.
     intros HB σ_t σ_s b_t HI Ht. destruct b_t.
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
@@ -218,7 +218,7 @@ Section beh_extn.
   Qed.
 
   Lemma prog_ref_from_alt p_t p_s :
-    prog_ref_alt_extn p_t p_s → prog_ref_extn p_t p_s.
+    prog_ref_alt p_t p_s → prog_ref p_t p_s.
   Proof.
     intros HB σ_t σ_s HI Hsafe.
     split; last split.
@@ -249,4 +249,42 @@ Section beh_extn.
   Qed.
 
 
-End beh_extn.
+  Lemma prog_ref_equiv p_t p_s :
+    prog_ref p_t p_s ↔ prog_ref_alt p_t p_s.
+  Proof.
+    split; eauto using prog_ref_to_alt, prog_ref_from_alt.
+  Qed.
+
+  Lemma prog_ref_refl :
+    (∀ σ1 σ2, I σ1 σ2 → σ1 = σ2) →
+    Reflexive O →
+    Reflexive prog_ref.
+  Proof.
+    intros HI_eq HO_refl p σ_t σ_s Hinit Hsafe.
+    specialize (HI_eq _ _ Hinit) as ->.
+    split_and!.
+    - done.
+    - intros ?????. eexists _, _, _, _. split; first done.
+      apply HO_refl.
+    - done.
+  Qed.
+
+  Lemma prog_ref_trans :
+    (∀ σ1 σ2, I σ1 σ2 → σ1 = σ2) →
+    Transitive O →
+    Transitive prog_ref.
+  Proof.
+    intros HI_eq HO_trans p1 p2 p3 H1 H2 σ1 σ3 HI Hsafe3.
+    specialize (HI_eq _ _ HI) as <-.
+    specialize (H2 σ1 σ1 HI Hsafe3) as (Hdiv23 & Hterm23 & Hsafe2).
+    specialize (H1 σ1 σ1 HI Hsafe2) as (Hdiv12 & Hterm12 & Hsafe1).
+    split_and!.
+    - eauto.
+    - intros ???? (? & ? & ? & ? & Hsteps & ?)%Hterm12.
+      apply Hterm23 in Hsteps as (? & ? & ? & ? & ? & ?).
+      eexists _, _, _, _. split; first done.
+      etrans; done.
+    - done.
+  Qed.
+
+End beh.

@@ -65,6 +65,16 @@ Axiom after_external_det : ∀ f v v1 v2,
     after_external v2 f v →
     v1 = v2.
 
+Definition non_pointer: val → Prop :=
+  λ v, match v with
+  | LitV (LitLoc _)  => False
+  | _ => True
+  end.
+
+Lemma non_pointer_det v:
+  non_pointer v = True \/ non_pointer v = False.
+Admitted.
+
 Inductive expr :=
   (* Values *)
   | Val (v : val)
@@ -1263,7 +1273,7 @@ Qed.
 
 Lemma simp_lang_mixin :
   LanguageMixin of_class to_class empty_ectx ectx_compose fill
-    subst_map free_vars apply_func base_step after_external.
+    subst_map free_vars apply_func base_step after_external non_pointer.
 Proof.
   constructor.
   - apply to_of_class.
@@ -1283,6 +1293,7 @@ Proof.
       * destruct Hext as (Hnone & v' & Hafter & -> & -> & ->). cbn.
         econstructor. right. split; [done|]. eexists. eauto.
   - eapply after_external_det.
+  - eapply non_pointer_det.
   - eapply subst_map_empty.
   - eapply subst_map_subst_map.
   - eapply subst_map_free_vars.
