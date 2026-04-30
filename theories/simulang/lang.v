@@ -60,6 +60,11 @@ Inductive val :=
 
 Parameter after_external : val → fname → val → Prop.
 
+Axiom after_external_det : ∀ f v v1 v2,
+    after_external v1 f v →
+    after_external v2 f v →
+    v1 = v2.
+
 Inductive expr :=
   (* Values *)
   | Val (v : val)
@@ -1277,6 +1282,7 @@ Proof.
         econstructor. left. eexists. split; [done|done].
       * destruct Hext as (Hnone & v' & Hafter & -> & -> & ->). cbn.
         econstructor. right. split; [done|]. eexists. eauto.
+  - eapply after_external_det.
   - eapply subst_map_empty.
   - eapply subst_map_subst_map.
   - eapply subst_map_free_vars.

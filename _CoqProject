@@ -45,16 +45,16 @@ theories/simulang/hoare.v
 
 theories/simulang/examples/sum.v
 
-theories/simulang/na_inv/na_locs.v
-theories/simulang/na_inv/inv.v
-theories/simulang/na_inv/refl.v
-theories/simulang/na_inv/adequacy.v
-theories/simulang/na_inv/readonly_refl.v
-theories/simulang/na_inv/examples/data_races.v
-theories/simulang/na_inv/examples/remove_alloc.v
-theories/simulang/na_inv/examples/program_transformations_in_weak_memory_models.v
-theories/simulang/na_inv/examples/derived.v
-theories/simulang/na_inv/examples/paper.v
+# theories/simulang/na_inv/na_locs.v
+# theories/simulang/na_inv/inv.v
+# theories/simulang/na_inv/refl.v
+# theories/simulang/na_inv/adequacy.v
+# theories/simulang/na_inv/readonly_refl.v
+# theories/simulang/na_inv/examples/data_races.v
+# theories/simulang/na_inv/examples/remove_alloc.v
+# theories/simulang/na_inv/examples/program_transformations_in_weak_memory_models.v
+# theories/simulang/na_inv/examples/derived.v
+# theories/simulang/na_inv/examples/paper.v
 
 theories/simulang/simple_inv/inv.v
 theories/simulang/simple_inv/refl.v

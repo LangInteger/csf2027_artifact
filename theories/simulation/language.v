@@ -48,10 +48,10 @@ Section language_mixin.
         ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = []);
 
     (** external call should be deterministic *)
-    (* mixin_after_external_det f v v1 v2 :
+    mixin_after_external_det f v v1 v2 :
       after_external v1 f v →
       after_external v2 f v →
-      v1 = v2; *)
+      v1 = v2;
 
     (** Substitution and free variables *)
     mixin_subst_map_empty e : subst_map ∅ e = e;
@@ -198,6 +198,13 @@ Section language.
     (∀ x, x ∈ free_vars e → xs1 !! x = xs2 !! x) →
     subst_map xs1 e = subst_map xs2 e.
   Proof. apply language_mixin. Qed.
+    
+  Lemma after_external_det f v v1 v2 :
+      after_external v1 f v →
+      after_external v2 f v →
+      v1 = v2.
+  Proof. apply language_mixin. Qed. 
+
   Lemma subst_map_subst_map xs ys e :
     subst_map xs (subst_map ys e) = subst_map (ys ∪ xs) e.
   Proof. apply language_mixin. Qed.

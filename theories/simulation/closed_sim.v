@@ -648,7 +648,7 @@ Section fix_lang.
     subst e_t. iRight.
     (* the function is in the source table *)
     edestruct (@safe_call_in_prg Λ P_s K_s' e_s σ_s σ_s' f v_s) as [(fn_s & Hdef_s) | (Hnodef_s & v_ret_s & Hafex_s)].
-    * eapply fill_safe. by eapply pool_safe_threads_safe.
+    * apply fill_safe with (K:=K_s). apply pool_safe_threads_safe with (T:=T_s) (i:=π); try assumption.
     * auto.
     * iSpecialize ("Hloc" $! f fn_s). iDestruct "Hloc" as "(Hloc & _)". iSplit.
       - iAssert (∃ fn_t, ⌜P_t !! f = Some fn_t⌝)%I as (fn_t) "%".
@@ -683,14 +683,15 @@ Section fix_lang.
       iDestruct ("Hloc" $! Hnodef_s) as "(%Hnodef_t & Hextfuncrel)".
       iSpecialize ("Hextfuncrel" $! v_t v_s π with "Hval"). 
       iDestruct ("Hextfuncrel" $! v_ret_s Hafex_s) as "(%v_ret_t & %Hafex_t & Hext_rel_ret)".
-      iSplit.  
-      - iPureIntro. eexists _, _, _. apply fill_prim_step. 
-        apply base_prim_step. by eapply call_base_step_intro_no_body.
+      iSplit.
+      - iPureIntro. exists (fill K_t (of_val v_ret_t)), σ_t, []. apply fill_prim_step. 
+        apply base_prim_step. apply call_base_step_intro_no_body; try assumption.
       - iIntros (e_t' efs_t σ_t' Hstep).
         pose proof (prim_step_call_inv P_t K_t f v_t e_t' σ_t σ_t' efs_t) as Hext.
         pose proof (Hext Hstep) as [Hextsome | Hextnone].
-        --  destruct Hextsome as (fn & Hdef_t & _).
-            rewrite Hdef_t in Hnodef_t. inversion Hnodef_t.
+        --  destruct Hextsome as (fn & Hdef_t & Hrest).
+            rewrite Hnodef_t in Hdef_t. inversion Hdef_t.
+            Unshelve.
         --  destruct Hextnone as (Hextnone & v_ret_t' & Hafex_t' & Het' & Hsigma_t & Hefs_t). 
             rewrite Hsigma_t. rewrite Hefs_t. rewrite Het'.
             iModIntro. iRight.
@@ -714,7 +715,7 @@ Section fix_lang.
                 is deterministic, but there is a problem of = and at_external
                 see mixin_after_external_det
               *)
-              admit.
+              apply after_external_det with (f:=f) (v:=v_t); assumption.
             }
             rewrite Hv_ret. by iApply "Hcont".
   Admitted.

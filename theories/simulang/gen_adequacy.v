@@ -32,9 +32,10 @@ Section adequacy.
       (∀ v_t v_s, ext_rel 0 v_t v_s -∗ gen_val_rel loc_rel v_t v_s) ∗
       prog_rel p_t p_s
     ) →
+    not (p_s !! "main" = None) →
     prog_ref p_t p_s.
   Proof.
-    intros Hrel. eapply (slsls_adequacy (sat:=isat)).
+    intros Hrel H1. eapply (slsls_adequacy (sat:=isat)), H1.
     eapply sat_mono, Hrel. clear Hrel.
     iIntros "Hprog_rel %σ_t %σ_s (%gs&%&->&->)".
     iMod (sheap_init p_t _ p_s _) as (HsheapGS) "Hinit".

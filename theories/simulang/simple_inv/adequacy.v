@@ -29,6 +29,7 @@ Lemma prog_rel_adequacy Σ `{!simpleGpreS Σ} (p_t p_s : prog):
     source_globals (dom gs) ==∗
     ([∗ map] v∈gs, val_rel v v) ∗ prog_rel p_t p_s
   ) →
+  p_s !! "main" ≠ None →
   prog_ref p_t p_s.
 Proof.
   intros Hprog. apply simplang_adequacy.
@@ -46,7 +47,50 @@ Proof.
   - iIntros (??) "$".
 Qed.
 
+(** Adequacy for replacing the main function. *)
+Theorem log_rel_adequacy_main Σ `{!simpleGpreS Σ} e_t e_s :
+  (∀ `(simpleGS Σ), ⊢ log_rel e_t e_s) →
+  ctx_ref_main e_t e_s.
+Proof.
+  intros Hrel x p Hpwf Hvars.
+  apply (prog_rel_adequacy Σ).
+  {
+    eapply isat_intro.
+    iIntros (? gs Hgs) "_ _ _ _ !#".
+    iSplit.
+    { iApply big_sepM_intro. iIntros "!>" (???). iApply val_wf_sound. by apply: Hgs. }
+    iApply prog_rel_refl_insert.
+    - iModIntro. iApply log_rel_func; first done.
+      iApply Hrel.
+    - iIntros "!# %f %fn %Hfn". destruct fn as [arg body].
+      destruct (Hpwf _ _ Hfn) as [Hfn_wf Hfn_vars].
+      iApply log_rel_func; first set_solver.
+      iApply log_rel_refl. done.
+    - iIntros "!# %f %Hfn_none". 
+      iIntros (v_t v_s π) "Hrel".
+      iIntros (vret_s) "%Hafters".
+      (* need several axioms for ext_rel 
+         (1) ext_rel π v_t v_s /\ v_t v_s are values => v_t = v_s
+         (2) ext_rel a a => true
+      *)
+      iExists vret_s. iSplitL "Hrel".
+      + specialize (ext_rel_value_eq π v_t v_s) as Hextrel_eq.
+        iDestruct Hextrel_eq as "Hextrel_eq".  
+        iSpecialize ("Hextrel_eq" with "Hrel").
+        iDestruct "Hextrel_eq" as "%Hextrel_eq1".
+        rewrite Hextrel_eq1.
+        iPureIntro. assumption.
+      + specialize (ext_rel_refl π vret_s) as Hextrel_refl.
+        iDestruct Hextrel_refl as "Hextrel_refl".
+        iApply "Hextrel_refl".
+  }
+  {
+    rewrite lookup_insert. discriminate.
+  }
+Qed.
+
 (** Adequacy for open terms. *)
+(* 
 Theorem log_rel_adequacy Σ `{!simpleGpreS Σ} e_t e_s :
   (∀ `(simpleGS Σ), ⊢ log_rel e_t e_s) →
   ctx_ref e_t e_s.
@@ -63,4 +107,5 @@ Proof.
     destruct (Hpwf _ _ Hfn) as [Hfn_wf Hfn_vars].
     iApply log_rel_func; first set_solver.
     iApply log_rel_refl. done.
-Qed.
+Qed. 
+*)

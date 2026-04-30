@@ -21,6 +21,8 @@ Class simulirisGS (PROP : bi) (Λ : language) := SimulirisGS {
     state_interp P_t σ_t P_s σ_s (<[π:=e_s']>T);
   (* external function call relation *)
   ext_rel : thread_id → val Λ → val Λ → PROP;
+  ext_rel_value_eq : ∀ π v_t v_s, ext_rel π v_t v_s -∗ ⌜v_t = v_s⌝;
+  ext_rel_refl : ∀ π v, ⊢ ext_rel π v v;
 }.
 
 Section fix_lang.

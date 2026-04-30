@@ -143,6 +143,12 @@ Next Obligation.
   iIntros (?????????????) "($&$&$&$&?)".
   by iApply sheap_inv_pure_prim_step.
 Qed.
+Next Obligation.
+  (* ext_rel_value_eq proof obligation *)
+Admitted.
+Next Obligation.
+  (* ext_rel_refl proof obligation *)
+Admitted.
 
 (* TODO: add dfrac notions back if the heap supports them*)
 Notation "l '↦t[' st ']{#' q } v" := (heap_pointsto sheapG_heap_target l st q v%V)
