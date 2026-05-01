@@ -1,7 +1,7 @@
 From iris.proofmode Require Import proofmode.
 From simuliris.simulation Require Import slsls lifting.
-From simuliris.simulang Require Import lang notation proofmode behavior.
-From simuliris.simulang.simple_inv Require Import inv adequacy.
+From simuliris.simulang Require Import lang notation proofmode behavior_extn.
+From simuliris.simulang.simple_inv Require Import inv adequacy_extn.
 From iris.prelude Require Import options.
 
 (** * Simple example for re-ordering two allocs and then passing the related locations to an external function. *)
@@ -48,10 +48,10 @@ End reorder.
 
 Section closed.
   (** Obtain a closed proof of [ctx_ref]. *)
-  Lemma alloc2_reorder_ctx : ctx_ref alloc2_and_cont alloc2_and_cont'.
+  Lemma alloc2_reorder_ctx : ctx_ref_main alloc2_and_cont alloc2_and_cont'.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply alloc2_reorder.
   Qed.
 End closed.

@@ -1,8 +1,8 @@
 From simuliris.simulang Require Import lang notation tactics class_instances.
 From iris.proofmode Require Import proofmode.
 From simuliris.simulation Require Import slsls lifting .
-From simuliris.simulang Require Import hoare behavior.
-From simuliris.simulang.simple_inv Require Import inv adequacy.
+From simuliris.simulang Require Import hoare behavior_extn.
+From simuliris.simulang.simple_inv Require Import inv adequacy_extn.
 From iris.prelude Require Import options.
 
 (** * Examples from Section 2 of the paper *)
@@ -308,39 +308,39 @@ End fix_bi.
 
 
 Section closed.
-  (** Obtain a closed proof of [ctx_ref]. *)
-  Lemma ex_2_1_ctx : ctx_ref ex_2_1_opt ex_2_1_unopt.
+  (** Obtain a closed proof of [ctx_ref_main]. *)
+  Lemma ex_2_1_ctx : ctx_ref_main ex_2_1_opt ex_2_1_unopt.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply ex_2_1_log.
   Qed.
 
-  Lemma ex_2_2_1_ctx : ctx_ref ex_2_2_1_opt ex_2_2_1_unopt.
+  Lemma ex_2_2_1_ctx : ctx_ref_main ex_2_2_1_opt ex_2_2_1_unopt.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply ex_2_2_1_log.
   Qed.
 
-  Lemma ex_2_2_2_ctx : ctx_ref ex_2_2_2_opt ex_2_2_2_unopt.
+  Lemma ex_2_2_2_ctx : ctx_ref_main ex_2_2_2_opt ex_2_2_2_unopt.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply ex_2_2_2_log.
   Qed.
 
-  Lemma ex_2_3_ctx : ctx_ref ex_2_3_opt ex_2_3_unopt.
+  Lemma ex_2_3_ctx : ctx_ref_main ex_2_3_opt ex_2_3_unopt.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply ex_2_3_log.
   Qed.
 
-  Lemma ex_2_4_ctx : ctx_ref ex_2_4_opt ex_2_4_unopt.
+  Lemma ex_2_4_ctx : ctx_ref_main ex_2_4_opt ex_2_4_unopt.
   Proof.
     set Σ := #[simpleΣ].
-    apply (log_rel_adequacy Σ)=>?.
+    apply (log_rel_adequacy_main Σ)=>?.
     apply ex_2_4_log.
   Qed.
 End closed.

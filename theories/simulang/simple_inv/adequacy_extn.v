@@ -5,7 +5,7 @@ From iris.base_logic.lib Require Import gset_bij.
 From simuliris.logic Require Import satisfiable.
 From simuliris.simulation Require Import slsls closed_sim gen_log_rel.
 From simuliris.simulang Require Import proofmode tactics.
-From simuliris.simulang Require Import gen_adequacy behavior_extn wf gen_refl.
+From simuliris.simulang Require Import gen_adequacy_extn behavior_extn wf gen_refl.
 From simuliris.simulang.simple_inv Require Import inv refl.
 From iris.prelude Require Import options.
 

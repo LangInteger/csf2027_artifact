@@ -85,16 +85,6 @@ Definition ctx_ref (e_t e_s : expr) :=
        obtain a whole function and that function into a program *)
     prog_ref (<[fname := (x, fill_ctx C e_t)]> p) (<[fname := (x, fill_ctx C e_s)]> p).
 
-Definition ctx_ref_main (e_t e_s : expr) :=
-  ∀ (x : string) (p : prog),
-    (* The other functions need to be well-formed and closed *)
-    map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p →
-    (* The context needs to close our expressions *)
-    free_vars e_t ∪ free_vars e_s ⊆ {[x]} →
-    (* Then we demand [prog_ref] if putting our expressions into a context to
-       obtain a whole function and that function into a program *)
-    prog_ref (<["main" := (x, e_t)]> p) (<["main" := (x, e_s)]> p).
-
 Lemma ctx_ref_refl :
   Reflexive ctx_ref.
 Proof.

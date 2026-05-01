@@ -73,18 +73,6 @@ Notation ectx_wf := (gen_ectx_wf simulang_wf).
 Notation ctx_wf := (gen_ctx_wf simulang_wf).
 
 (** Contextual refinement. *)
-Definition ctx_ref (e_t e_s : expr) :=
-  ∀ (C : ctx) (fname x : string) (p : prog),
-    (* The other functions need to be well-formed and closed *)
-    map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p →
-    (* The context needs to be well-formed *)
-    ctx_wf C →
-    (* The context needs to close our expressions *)
-    free_vars (fill_ctx C e_t) ∪ free_vars (fill_ctx C e_s) ⊆ {[x]} →
-    (* Then we demand [prog_ref] if putting our expressions into a context to
-       obtain a whole function and that function into a program *)
-    prog_ref (<[fname := (x, fill_ctx C e_t)]> p) (<[fname := (x, fill_ctx C e_s)]> p).
-
 Definition ctx_ref_main (e_t e_s : expr) :=
   ∀ (x : string) (p : prog),
     (* The other functions need to be well-formed and closed *)
@@ -96,8 +84,8 @@ Definition ctx_ref_main (e_t e_s : expr) :=
     prog_ref (<["main" := (x, e_t)]> p) (<["main" := (x, e_s)]> p).
 
 Lemma ctx_ref_refl :
-  Reflexive ctx_ref.
+  Reflexive ctx_ref_main.
 Proof.
   intros e C fname x p Hbodies Hctx Hfv.
-  apply prog_ref_refl.
+  apply prog_ref_refl. auto.
 Qed.
