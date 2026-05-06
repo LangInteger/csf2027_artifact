@@ -18,9 +18,9 @@ Section beh.
     (* divergent case *)
     (fair_div p_t [of_call main u] σ_t → fair_div p_s [of_call main u] σ_s) ∧
     (* convergent case (for main thread) *)
-    (∀ v_t T_t σ_t' I, pool_steps p_t [of_call main u] σ_t I (of_val v_t :: T_t) σ_t' →
-      ∃ v_s T_s σ_s' J, pool_steps p_s [of_call main u] σ_s J (of_val v_s :: T_s) σ_s' ∧
-        O v_t v_s) ∧
+    (∀ v_t T_t σ_t' I t_t, pool_steps p_t [of_call main u] σ_t I (of_val v_t :: T_t) σ_t' t_t →
+      ∃ v_s T_s σ_s' J t_s, pool_steps p_s [of_call main u] σ_s J (of_val v_s :: T_s) σ_s' t_s ∧
+        O v_t v_s ∧ TraceRel t_t t_s) ∧
     (* safety *)
     (safe p_t (of_call main u) σ_t).
 

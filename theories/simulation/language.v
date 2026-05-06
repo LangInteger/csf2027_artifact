@@ -7,6 +7,18 @@ Definition thread_id := nat.
 Section language_mixin.
   Context {expr val func ectx state : Type}.
 
+  Record ext_event := ExtEvent {
+    ee_fn  : string;
+    ee_arg : val;
+    ee_ret : val;
+  }.
+  Definition EvRel (ev_t ev_s : ext_event) : Prop :=
+    ee_fn ev_t = ee_fn ev_s ∧
+    ee_arg ev_t = ee_arg ev_s ∧
+    ee_ret ev_t = ee_ret ev_s.
+  Definition trace := list ext_event.
+  Definition TraceRel : trace → trace → Prop := Forall2 EvRel.
+
   (** Classifying expressions into values and calls. *)
   Inductive mixin_expr_class :=
   | ExprVal (v : val) : mixin_expr_class
@@ -28,7 +40,7 @@ Section language_mixin.
   Local Notation mixin_prog := (gmap string func).
 
   Context (apply_func : func → val → expr).
-  Context (base_step : mixin_prog → expr → state → expr → state → list expr → Prop).
+  Context (base_step : mixin_prog → expr → state → expr → state → list expr → option ext_event → Prop).
   Context (after_external : val → string → val → Prop).
   Context (non_pointer : val → Prop).
 
@@ -39,14 +51,14 @@ Section language_mixin.
 
     (** Reduction behavior of the special classes of expressions *)
     (** mixin_val_base_step is not an iff because the backward direction is trivial *)
-    mixin_val_base_step p v σ1 e2 σ2 efs :
-      base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs → False;
-    mixin_call_base_step p f v σ1 e2 σ2 efs :
-      base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ↔
+    mixin_val_base_step p v σ1 e2 σ2 efs ext_event:
+      base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs ext_event → False;
+    mixin_call_base_step p f v σ1 e2 σ2 efs ext_event :
+      base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ext_event ↔
       (∃ (fn : func),
-        p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = []) ∨
+        p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = [] ∧ ext_event = None) ∨
       (p !! f = None 
-        ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = []);
+        ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = [] ∧ ext_event = Some (ExtEvent f v v'));
 
     (** external call should be deterministic *)
     mixin_after_external_det f v v1 v2 :
@@ -84,10 +96,10 @@ Section language_mixin.
 
         This implies there can be only one head redex, see
         [base_redex_unique]. *)
-    mixin_step_by_val p K' K_redex e1' e1_redex σ1 e2 σ2 efs :
+    mixin_step_by_val p K' K_redex e1' e1_redex σ1 e2 σ2 efs trace :
       fill K' e1' = fill K_redex e1_redex →
       match to_class e1' with Some (ExprVal _) => False | _ => True end →
-      base_step p e1_redex σ1 e2 σ2 efs →
+      base_step p e1_redex σ1 e2 σ2 efs trace →
       ∃ K'', K_redex = comp_ectx K' K'';
 
     (** If [fill K e] takes a head step, then either [e] is a value or [K] is
@@ -95,11 +107,23 @@ Section language_mixin.
         wrapping it in a context does not add new head redex positions. *)
     (* FIXME: This is the exact same conclusion as [mixin_fill_class]... is
        there some pattern or reduncancy here? *)
-    mixin_base_ctx_step_val p K e σ1 e2 σ2 efs :
-      base_step p (fill K e) σ1 e2 σ2 efs → K = empty_ectx ∨ ∃ v, to_class e = Some (ExprVal v);
+    mixin_base_ctx_step_val p K e σ1 e2 σ2 efs trace :
+      base_step p (fill K e) σ1 e2 σ2 efs trace → K = empty_ectx ∨ ∃ v, to_class e = Some (ExprVal v);
+
+    mixin_base_step_ext_event_inv p e σ1 e2 σ2 efs fn arg ret :
+      base_step p e σ1 e2 σ2 efs (Some (ExtEvent fn arg ret)) →
+        to_class e = Some (ExprCall fn arg) ∧
+        p !! fn = None ∧
+        after_external ret fn arg ∧
+        e2 = of_class (ExprVal ret) ∧
+        σ2 = σ1 ∧
+        efs = [];
   }.
 End language_mixin.
 
+Arguments trace {val}.
+Arguments TraceRel {val}.
+Arguments EvRel {val}.
 Arguments mixin_expr_class : clear implicits.
 Local Notation mixin_prog func := (gmap string func).
 
@@ -118,7 +142,7 @@ Structure language := Language {
   subst_map : gmap string val → expr → expr;
   free_vars : expr → gset string;
   apply_func : func → val → expr;
-  base_step : mixin_prog func → expr → state → expr → state → list expr → Prop;
+  base_step : mixin_prog func → expr → state → expr → state → list expr → option ext_event → Prop;
   after_external : val → string → val → Prop;
   non_pointer: val → Prop;
 
@@ -188,13 +212,13 @@ Section language.
   Lemma is_call_is_class e : is_Some (to_call e) → is_Some (to_class e).
   Proof. rewrite /to_call /is_Some. destruct (to_class e) as [[|]|]; naive_solver. Qed.
 
-  Lemma val_base_step p v σ1 e2 σ2 efs :
-    base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs → False.
+  Lemma val_base_step p v σ1 e2 σ2 efs ext_event :
+    base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs ext_event → False.
   Proof. apply language_mixin. Qed.
-  Lemma call_base_step p f v σ1 e2 σ2 efs :
-    base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ↔
-    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil) ∨
-    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil).
+  Lemma call_base_step p f v σ1 e2 σ2 efs ext_event :
+    base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ext_event ↔
+    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil ∧ ext_event = None) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil ∧ ext_event = Some (ExtEvent f v v')).
   Proof. apply language_mixin. Qed.
 
   Lemma subst_map_empty e :
@@ -227,14 +251,23 @@ Section language.
   Lemma fill_class' K e :
     is_Some (to_class (fill K e)) → K = empty_ectx ∨ ∃ v, to_class e = Some (ExprVal v).
   Proof. apply language_mixin. Qed.
-  Lemma step_by_val' p K' K_redex e1' e1_redex σ1 e2 σ2 efs :
+  Lemma step_by_val' p K' K_redex e1' e1_redex σ1 e2 σ2 efs ext_event:
       fill K' e1' = fill K_redex e1_redex →
       match to_class e1' with Some (ExprVal _) => False | _ => True end →
-      base_step p e1_redex σ1 e2 σ2 efs →
+      base_step p e1_redex σ1 e2 σ2 efs ext_event →
       ∃ K'', K_redex = comp_ectx K' K''.
   Proof. apply language_mixin. Qed.
-  Lemma base_ctx_step_val' p K e σ1 e2 σ2 efs :
-    base_step p (fill K e) σ1 e2 σ2 efs → K = empty_ectx ∨ ∃ v, to_class e = Some (ExprVal v).
+  Lemma base_ctx_step_val' p K e σ1 e2 σ2 efs ext_event :
+    base_step p (fill K e) σ1 e2 σ2 efs ext_event → K = empty_ectx ∨ ∃ v, to_class e = Some (ExprVal v).
+  Proof. apply language_mixin. Qed.
+  Lemma base_step_ext_event_inv p e σ1 e2 σ2 efs fn arg ret :
+    base_step p e σ1 e2 σ2 efs (Some (ExtEvent fn arg ret)) →
+      to_class e = Some (ExprCall fn arg) ∧
+      p !! fn = None ∧
+      after_external ret fn arg ∧
+      e2 = of_class (ExprVal ret) ∧
+      σ2 = σ1 ∧
+      efs = [].
   Proof. apply language_mixin. Qed.
 
   Lemma fill_class K e :
@@ -243,40 +276,40 @@ Section language.
     intros [?|[v Hv]]%fill_class'; first by left. right.
     rewrite /to_val Hv. eauto.
   Qed.
-  Lemma step_by_val p K' K_redex e1' e1_redex σ1 e2 σ2 efs :
+  Lemma step_by_val p K' K_redex e1' e1_redex σ1 e2 σ2 efs ext_event :
       fill K' e1' = fill K_redex e1_redex →
       to_val e1' = None →
-      base_step p e1_redex σ1 e2 σ2 efs →
+      base_step p e1_redex σ1 e2 σ2 efs ext_event →
       ∃ K'', K_redex = comp_ectx K' K''.
   Proof.
     rewrite /to_val => ? He1'. eapply step_by_val'; first done.
     destruct (to_class e1') as [[]|]; done.
   Qed.
-  Lemma base_ctx_step_val p K e σ1 e2 σ2 efs :
-    base_step p (fill K e) σ1 e2 σ2 efs → K = empty_ectx ∨ is_Some (to_val e).
+  Lemma base_ctx_step_val p K e σ1 e2 σ2 efs ext_event :
+    base_step p (fill K e) σ1 e2 σ2 efs ext_event → K = empty_ectx ∨ is_Some (to_val e).
   Proof.
     intros [?|[v Hv]]%base_ctx_step_val'; first by left. right.
     rewrite /to_val Hv. eauto.
   Qed.
-  Lemma call_base_step_inv p f v σ1 e2 σ2 efs :
-    base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs →
-    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil) ∨
-    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil).
+  Lemma call_base_step_inv p f v σ1 e2 σ2 efs ext_event :
+    base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ext_event →
+    (∃ fn, p !! f = Some fn ∧ e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = nil ∧ ext_event = None) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = nil ∧ ext_event = Some (ExtEvent f v v')).
   Proof. eapply call_base_step. Qed.
   Lemma call_base_step_intro p f v fn σ1 :
     p !! f = Some fn →
-    base_step p (of_call f v) σ1 (apply_func fn v) σ1 [].
+    base_step p (of_call f v) σ1 (apply_func fn v) σ1 [] None.
   Proof. intros ?. apply call_base_step. left. eexists; eauto. Qed.
   Lemma call_base_step_intro_no_body p f v v' σ1 :
     p !! f = None →
     after_external v' f v →
-    base_step p (of_call f v) σ1 (of_val v') σ1 [].
-  Proof. intros ? ?. apply call_base_step. right. eexists; eauto. Qed.
+    base_step p (of_call f v) σ1 (of_val v') σ1 [] (Some (ExtEvent f v v')).
+  Proof. intros ? ?. apply call_base_step. right. split; first done. eexists; eauto. Qed.
 
   Definition base_reducible (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
-    ∃ e' σ' efs, base_step p e σ e' σ' efs.
+    ∃ e' σ' efs ext_event, base_step p e σ e' σ' efs ext_event.
   Definition base_irreducible (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
-    ∀ e' σ' efs, ¬base_step p e σ e' σ' efs.
+    ∀ e' σ' efs ext_event, ¬base_step p e σ e' σ' efs ext_event.
   Definition base_stuck (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
     to_val e = None ∧ base_irreducible p e σ.
 
@@ -285,28 +318,28 @@ Section language.
   Definition sub_redexes_are_values (e : expr Λ) :=
     ∀ K e', e = fill K e' → to_val e' = None → K = empty_ectx.
 
-  Inductive prim_step (p : prog Λ) : expr Λ → state Λ → expr Λ → state Λ → list (expr Λ) → Prop :=
-    Prim_step K e1 e2 σ1 σ2 e1' e2' efs:
+  Inductive prim_step (p : prog Λ) : expr Λ → state Λ → expr Λ → state Λ → list (expr Λ) → option ext_event → Prop :=
+    Prim_step K e1 e2 σ1 σ2 e1' e2' efs ext_event:
       e1 = fill K e1' → e2 = fill K e2' →
-      base_step p e1' σ1 e2' σ2 efs → prim_step p e1 σ1 e2 σ2 efs.
+      base_step p e1' σ1 e2' σ2 efs ext_event → prim_step p e1 σ1 e2 σ2 efs ext_event.
 
-  Lemma Prim_step' p K e1 σ1 e2 σ2 efs :
-    base_step p e1 σ1 e2 σ2 efs → prim_step p (fill K e1) σ1 (fill K e2) σ2 efs.
+  Lemma Prim_step' p K e1 σ1 e2 σ2 efs ext_event :
+    base_step p e1 σ1 e2 σ2 efs ext_event → prim_step p (fill K e1) σ1 (fill K e2) σ2 efs ext_event.
   Proof. econstructor; eauto. Qed.
 
   Definition reducible (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
-    ∃ e' σ' efs, prim_step p e σ e' σ' efs.
+    ∃ e' σ' efs ext_event, prim_step p e σ e' σ' efs ext_event.
   Definition irreducible (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
-    ∀ e' σ' efs, ¬prim_step p e σ e' σ' efs.
+    ∀ e' σ' efs ext_event, ¬prim_step p e σ e' σ' efs ext_event.
   Definition stuck (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
     to_val e = None ∧ irreducible p e σ.
   Definition not_stuck (p : prog Λ) (e : expr Λ) (σ : state Λ) :=
     is_Some (to_val e) ∨ reducible p e σ.
 
   (** * Some lemmas about this language *)
-  Lemma prim_step_inv p e1 e2 σ1 σ2 efs:
-    prim_step p e1 σ1 e2 σ2 efs →
-    ∃ K e1' e2', e1 = fill K e1' ∧ e2 = fill K e2' ∧ base_step p e1' σ1 e2' σ2 efs.
+  Lemma prim_step_inv p e1 e2 σ1 σ2 efs ext_event:
+    prim_step p e1 σ1 e2 σ2 efs ext_event →
+    ∃ K e1' e2', e1 = fill K e1' ∧ e2 = fill K e2' ∧ base_step p e1' σ1 e2' σ2 efs ext_event.
   Proof. inversion 1; subst; do 3 eexists; eauto. Qed.
   Lemma to_of_val v : to_val (of_val v) = Some v.
   Proof. rewrite /to_val /of_val to_of_class //. Qed.
@@ -317,7 +350,7 @@ Section language.
   Qed.
   Lemma of_to_val_flip v e : of_val v = e → to_val e = Some v.
   Proof. intros <-. by rewrite to_of_val. Qed.
-  Lemma val_base_stuck p e σ e' σ' efs: base_step p e σ e' σ' efs → to_val e = None.
+  Lemma val_base_stuck p e σ e' σ' efs ext_event: base_step p e σ e' σ' efs ext_event → to_val e = None.
   Proof.
     destruct (to_val e) as [v|] eqn:Hval; last done.
     rewrite -(of_to_val e v) //. intros []%val_base_step.
@@ -329,7 +362,7 @@ Section language.
     - subst K. move: Hval. rewrite fill_empty. done.
     - done.
   Qed.
-  Lemma val_stuck p e σ e' σ' efs: prim_step p e σ e' σ' efs → to_val e = None.
+  Lemma val_stuck p e σ e' σ' efs ext_event: prim_step p e σ e' σ' efs ext_event → to_val e = None.
   Proof.
     intros (?&?&? & -> & -> & ?%val_base_stuck)%prim_step_inv.
     apply eq_None_not_Some. by intros ?%fill_val%eq_None_not_Some.
@@ -348,9 +381,9 @@ Section language.
   Lemma not_reducible p e σ : ¬reducible p e σ ↔ irreducible p e σ.
   Proof. unfold reducible, irreducible. naive_solver. Qed.
   Lemma reducible_not_val p e σ : reducible p e σ → to_val e = None.
-  Proof. intros (?&?&?&?); eauto using val_stuck. Qed.
+  Proof. intros (?&?&?&?&?). eauto using val_stuck. Qed.
   Lemma val_irreducible p e σ : is_Some (to_val e) → irreducible p e σ.
-  Proof. intros [??] ?? ??%val_stuck. by destruct (to_val e). Qed.
+  Proof. intros [??] ?? ???%val_stuck. by destruct (to_val e). Qed.
   Global Instance of_val_inj : Inj (=) (=) (@of_val Λ).
   Proof. by intros v v' Hv; apply (inj Some); rewrite -!to_of_val Hv. Qed.
   Lemma not_not_stuck p e σ : ¬not_stuck p e σ ↔ stuck p e σ.
@@ -386,35 +419,35 @@ Section language.
     base_reducible p e' σ →
     K = comp_ectx K' empty_ectx ∧ e = e'.
   Proof.
-    intros Heq (e2 & σ2 & efs & Hred) (e2' & σ2' & efs' & Hred').
+    intros Heq (e2 & σ2 & efs & ext_event & Hred) (e2' & σ2' & efs' & ext_event' & Hred').
     edestruct (step_by_val p K' K e' e) as [K'' HK];
       [by eauto using val_base_stuck..|].
     subst K. move: Heq. rewrite -fill_comp. intros <-%(inj (fill _)).
-    destruct (base_ctx_step_val _ _ _ _ _ _ _ Hred') as [HK''|[]%not_eq_None_Some].
+    destruct (base_ctx_step_val _ _ _ _ _ _ _ _ Hred') as [HK''|[]%not_eq_None_Some].
     - subst K''. rewrite fill_empty. done.
     - by eapply val_base_stuck.
   Qed.
 
-  Lemma base_prim_step p e1 σ1 e2 σ2 efs :
-    base_step p e1 σ1 e2 σ2 efs → prim_step p e1 σ1 e2 σ2 efs.
+  Lemma base_prim_step p e1 σ1 e2 σ2 efs ext_event:
+    base_step p e1 σ1 e2 σ2 efs ext_event → prim_step p e1 σ1 e2 σ2 efs ext_event.
   Proof. apply Prim_step with empty_ectx; by rewrite ?fill_empty. Qed.
 
-  Lemma base_step_not_stuck p e σ e' σ' efs:
-    base_step p e σ e' σ' efs → not_stuck p e σ.
+  Lemma base_step_not_stuck p e σ e' σ' efs ext_event:
+    base_step p e σ e' σ' efs ext_event → not_stuck p e σ.
   Proof. rewrite /not_stuck /reducible /=. eauto 10 using base_prim_step. Qed.
 
-  Lemma fill_prim_step p K e1 σ1 e2 σ2 efs :
-    prim_step p e1 σ1 e2 σ2 efs → prim_step p (fill K e1) σ1 (fill K e2) σ2 efs.
+  Lemma fill_prim_step p K e1 σ1 e2 σ2 efs ext_event:
+    prim_step p e1 σ1 e2 σ2 efs ext_event → prim_step p (fill K e1) σ1 (fill K e2) σ2 efs ext_event.
   Proof.
     intros (K' & e1' & e2' & -> & -> & ?) % prim_step_inv.
     rewrite !fill_comp. by econstructor.
   Qed.
   Lemma fill_reducible p K e σ : reducible p e σ → reducible p (fill K e) σ.
   Proof.
-    intros (e'&σ'&efs&?). exists (fill K e'), σ', efs. by apply fill_prim_step.
+    intros (e'&σ'&efs&ext_event&?). exists (fill K e'), σ', efs, ext_event. by apply fill_prim_step.
   Qed.
   Lemma base_prim_reducible p e σ : base_reducible p e σ → reducible p e σ.
-  Proof. intros (e'&σ'&efs&?). eexists e', σ', efs. by apply base_prim_step. Qed.
+  Proof. intros (e'&σ'&efs&ext_event&?). eexists e', σ', efs, ext_event. by apply base_prim_step. Qed.
   Lemma base_prim_fill_reducible p e K σ :
     base_reducible p e σ → reducible p (fill K e) σ.
   Proof. intro. by apply fill_reducible, base_prim_reducible. Qed.
@@ -423,16 +456,16 @@ Section language.
     rewrite -not_reducible -not_base_reducible. eauto using base_prim_reducible.
   Qed.
 
-  Lemma prim_base_step p e σ e' σ' efs:
-    prim_step p e σ e' σ' efs → sub_redexes_are_values e → base_step p e σ e' σ' efs.
+  Lemma prim_base_step p e σ e' σ' efs ext_event:
+    prim_step p e σ e' σ' efs ext_event → sub_redexes_are_values e → base_step p e σ e' σ' efs ext_event.
   Proof.
-    intros Hprim ?. destruct (prim_step_inv _ _ _ _ _ _ Hprim) as (K & e1' & e2' & -> & -> & Hstep).
+    intros Hprim ?. destruct (prim_step_inv _ _ _ _ _ _ _ Hprim) as (K & e1' & e2' & -> & -> & Hstep).
     assert (K = empty_ectx) as -> by eauto 10 using val_base_stuck.
     rewrite !fill_empty /base_reducible; eauto.
   Qed.
   Lemma prim_base_reducible p e σ :
     reducible p e σ → sub_redexes_are_values e → base_reducible p e σ.
-  Proof. intros (e'&σ'&efs&Hprim) ?. do 3 eexists; by eapply prim_base_step. Qed.
+  Proof. intros (e'&σ'&efs&ext_event&Hprim) ?. do 4 eexists; by eapply prim_base_step. Qed.
   Lemma prim_base_irreducible p e σ :
     base_irreducible p e σ → sub_redexes_are_values e → irreducible p e σ.
   Proof.
@@ -445,12 +478,12 @@ Section language.
     intros [] ?. split; first done. by apply prim_base_irreducible.
   Qed.
 
-  Lemma base_reducible_prim_step_ctx p K e1 σ1 e2 σ2 efs :
+  Lemma base_reducible_prim_step_ctx p K e1 σ1 e2 σ2 efs ext_event :
     base_reducible p e1 σ1 →
-    prim_step p (fill K e1) σ1 e2 σ2 efs →
-    ∃ e2', e2 = fill K e2' ∧ base_step p e1 σ1 e2' σ2 efs.
+    prim_step p (fill K e1) σ1 e2 σ2 efs ext_event →
+    ∃ e2', e2 = fill K e2' ∧ base_step p e1 σ1 e2' σ2 efs ext_event.
   Proof.
-    intros (e2''&σ2''&efs'&HhstepK) (K' & e1' & e2' & HKe1 & -> & Hstep) % prim_step_inv.
+    intros (e2''&σ2''&efs'&ext_event'&HhstepK) (K' & e1' & e2' & HKe1 & -> & Hstep) % prim_step_inv.
     edestruct (step_by_val p K) as [K'' ?];
       eauto using val_base_stuck; simplify_eq/=.
     rewrite -fill_comp in HKe1; simplify_eq.
@@ -460,10 +493,10 @@ Section language.
     - apply val_base_stuck in Hstep; simplify_eq.
   Qed.
 
-  Lemma base_reducible_prim_step p e1 σ1 e2 σ2 efs :
+  Lemma base_reducible_prim_step p e1 σ1 e2 σ2 efs ext_event :
     base_reducible p e1 σ1 →
-    prim_step p e1 σ1 e2 σ2 efs →
-    base_step p e1 σ1 e2 σ2 efs.
+    prim_step p e1 σ1 e2 σ2 efs ext_event →
+    base_step p e1 σ1 e2 σ2 efs ext_event.
   Proof.
     intros.
     edestruct (base_reducible_prim_step_ctx p empty_ectx) as (?&?&?);
@@ -475,8 +508,8 @@ Section language.
   Proof.
     intros Hstuck; split.
     + apply fill_not_val, Hstuck.
-    + intros e'' σ'' efs (K_redex &e1 &e2 &Heq &-> &Hhead)%prim_step_inv.
-      edestruct (step_by_val P K K_redex _ _ _ _ _ _ Heq ltac:(apply Hstuck) Hhead) as (K'' & ->).
+    + intros e'' σ'' efs ext_event (K_redex &e1 &e2 &Heq &-> &Hhead)%prim_step_inv.
+      edestruct (step_by_val P K K_redex _ _ _ _ _ _ _ Heq ltac:(apply Hstuck) Hhead) as (K'' & ->).
       rewrite -fill_comp in Heq. apply fill_inj in Heq as ->.
       eapply (proj2 Hstuck). econstructor; eauto.
   Qed.
@@ -485,18 +518,18 @@ Section language.
   Proof.
     intros [Hval | Hred].
     - left. by eapply fill_val.
-    - destruct Hred as (e' & σ' & efs & (K_redex &e1 &e2 &Heq &-> &Hhead)%prim_step_inv).
+    - destruct Hred as (e' & σ' & efs & ext_event & (K_redex &e1 &e2 &Heq &-> &Hhead)%prim_step_inv).
       destruct (decide (to_val e = None)) as [Hnval | Hval]; first last.
       { left. destruct (to_val e) as [v | ]; by eauto. }
-      edestruct (step_by_val P K K_redex _ _ _ _ _ _ Heq Hnval Hhead) as (K'' & ->).
+      edestruct (step_by_val P K K_redex _ _ _ _ _ _ _ Heq Hnval Hhead) as (K'' & ->).
       rewrite -fill_comp in Heq. apply fill_inj in Heq as ->.
-      right. eexists _, _, _. econstructor; eauto.
+      right. eexists _, _, _, _. econstructor; eauto.
   Qed.
 
-  Lemma prim_step_call_inv p K f v e' σ σ' efs :
-    prim_step p (fill K (of_call f v)) σ e' σ' efs →
-    (∃ fn, p !! f = Some fn ∧ e' = fill K (apply_func fn v) ∧ σ' = σ ∧ efs = []) ∨
-    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e' = fill K (of_class (ExprVal v')) ∧ σ' = σ ∧ efs = []).
+  Lemma prim_step_call_inv p K f v e' σ σ' efs ext_event :
+    prim_step p (fill K (of_call f v)) σ e' σ' efs ext_event →
+    (∃ fn, p !! f = Some fn ∧ e' = fill K (apply_func fn v) ∧ σ' = σ ∧ efs = [] ∧ ext_event = None) ∨
+    (p !! f = None ∧ ∃ v', after_external v' f v ∧ e' = fill K (of_class (ExprVal v')) ∧ σ' = σ ∧ efs = [] ∧ ext_event = Some (ExtEvent f v v')).
   Proof.
     intros (K' & e1 & e2 & Hctx & -> & Hstep)%prim_step_inv.
     eapply step_by_val in Hstep as H'; eauto; last apply to_val_of_call.
@@ -506,15 +539,15 @@ Section language.
     - apply is_call_is_class. erewrite of_to_call_flip; eauto.
     - rewrite fill_empty in Hctx. subst e1.
       apply call_base_step_inv in Hstep as [Hknown | Hext].
-      + destruct Hknown as (fn & ? & -> & -> & ->).
+      + destruct Hknown as (fn & ? & -> & -> & -> & ->).
         left. exists fn. rewrite -fill_comp fill_empty. naive_solver.
-      + destruct Hext as (Hnone & v' & Hafter & -> & -> & ->).
+      + destruct Hext as (Hnone & v' & Hafter & -> & -> & -> & ->).
         right. split; [done|]. exists v'. rewrite -fill_comp fill_empty. naive_solver.
     - unfold is_Some in Hval. erewrite val_base_stuck in Hval; naive_solver.
   Qed.
 
-  Lemma val_prim_step p v σ e' σ' efs :
-   ¬ prim_step p (of_val v) σ e' σ' efs.
+  Lemma val_prim_step p v σ e' σ' efs ext_event :
+   ¬ prim_step p (of_val v) σ e' σ' efs ext_event.
   Proof.
     intros (K & e1' & e2' & Heq & -> & Hstep') % prim_step_inv.
     edestruct (fill_val K e1') as (v1''& ?).
@@ -523,10 +556,10 @@ Section language.
     erewrite <-(of_to_val e1') in Hstep'; eauto.
   Qed.
 
-  Lemma fill_reducible_prim_step p e e' σ σ' K efs :
-    reducible p e σ → prim_step p (fill K e) σ e' σ' efs → ∃ e'', e' = fill K e'' ∧ prim_step p e σ e'' σ' efs.
+  Lemma fill_reducible_prim_step p e e' σ σ' K efs ext_event:
+    reducible p e σ → prim_step p (fill K e) σ e' σ' efs ext_event → ∃ e'', e' = fill K e'' ∧ prim_step p e σ e'' σ' efs ext_event.
   Proof.
-    intros (e1 & σ1 & efs' & (K'' & e1'' & e2'' & ->  & -> & Hhead) % prim_step_inv) Hprim.
+    intros (e1 & σ1 & efs' & ext_event' & (K'' & e1'' & e2'' & ->  & -> & Hhead) % prim_step_inv) Hprim.
     rewrite fill_comp in Hprim.
     eapply base_reducible_prim_step_ctx in Hprim as (e1' & -> & Hhead'); last by rewrite /base_reducible; eauto.
     eexists. rewrite -fill_comp; by eauto using Prim_step'.
@@ -538,26 +571,51 @@ Section language.
   Implicit Types (I J: list nat).       (* traces *)
   Implicit Types (O: gset nat).       (* trace sets *)
 
-  Inductive pool_step (p: prog Λ): tpool Λ → state Λ → nat → tpool Λ → state Λ → Prop :=
-    | Pool_step i T_l e e' T_r efs σ σ':
-        prim_step p e σ e' σ' efs →
+  Inductive pool_step (p: prog Λ): tpool Λ → state Λ → nat → tpool Λ → state Λ → option ext_event → Prop :=
+    | Pool_step i T_l e e' T_r efs ext_event σ σ':
+        prim_step p e σ e' σ' efs ext_event →
         i = length T_l →
-        pool_step p (T_l ++ e :: T_r) σ i (T_l ++ e' :: T_r ++ efs) σ'.
+        pool_step p (T_l ++ e :: T_r) σ i (T_l ++ e' :: T_r ++ efs) σ' ext_event.
 
-  Inductive pool_steps (p: prog Λ): tpool Λ → state Λ → list nat → tpool Λ → state Λ → Prop :=
-    | Pool_steps_refl T σ: pool_steps p T σ [] T σ
-    | Pool_steps_step T T' T'' σ σ' σ'' i I:
-      pool_step p T σ i T' σ' →
-      pool_steps p T' σ' I T'' σ'' →
-      pool_steps p T σ (i:: I) T'' σ''.
+  Inductive pool_steps (p: prog Λ): tpool Λ → state Λ → list nat → tpool Λ → state Λ → trace → Prop :=
+    | Pool_steps_refl T σ: pool_steps p T σ [] T σ []
+    | Pool_steps_step T T' T'' σ σ' σ'' i I eo t :
+      pool_step p T σ i T' σ' eo →
+      pool_steps p T' σ' I T'' σ'' t →
+      pool_steps p T σ (i:: I) T'' σ''
+                (match eo with None => t | Some e => e :: t end).
 
+  Lemma pool_steps_step_none (p : prog Λ)
+    (T T' T'' : tpool Λ) (σ σ' σ'' : state Λ) (i : nat) (I : list nat) (t : trace) :
+    pool_step p T σ i T' σ' None ->
+    pool_steps p T' σ' I T'' σ'' t ->
+    pool_steps p T σ (i :: I) T'' σ'' t.
+  Proof.
+    intros Hstep Hsteps.
+    refine (eq_rect _ (fun tr => pool_steps p T σ (i :: I) T'' σ'' tr) _ _ _).
+    - econstructor; [exact Hstep | exact Hsteps].
+    - cbn. reflexivity.
+  Qed.
 
-  Lemma pool_step_iff p T σ i T' σ':
-    pool_step p T σ i T' σ' ↔
-    (∃ e e' efs, prim_step p e σ e' σ' efs ∧ T !! i = Some e ∧ T' = <[i := e']> T ++ efs).
+  Lemma pool_steps_step_some (p : prog Λ)
+    (T T' T'' : tpool Λ) (σ σ' σ'' : state Λ) (i : nat) (I : list nat)
+    (ev : ext_event) (t : trace) :
+    pool_step p T σ i T' σ' (Some ev) ->
+    pool_steps p T' σ' I T'' σ'' t ->
+    pool_steps p T σ (i :: I) T'' σ'' (ev :: t).
+  Proof.
+    intros Hstep Hsteps.
+    refine (eq_rect _ (fun tr => pool_steps p T σ (i :: I) T'' σ'' tr) _ _ _).
+    - econstructor; [exact Hstep | exact Hsteps].
+    - cbn. reflexivity.
+  Qed.
+
+  Lemma pool_step_iff p T σ i T' σ' eo :
+    pool_step p T σ i T' σ' eo ↔
+    (∃ e e' efs, prim_step p e σ e' σ' efs eo ∧ T !! i = Some e ∧ T' = <[i := e']> T ++ efs).
   Proof.
     split.
-    - destruct 1 as [i T_l e e' T_r efs σ σ' Hstep Hlen]; subst.
+    - destruct 1 as [i T_l e e' T_r efs eo σ σ' Hstep Hlen]; subst.
       exists e, e', efs. split; first done.
       rewrite list_lookup_middle; last done.
       split; first done.
@@ -574,8 +632,53 @@ Section language.
       econstructor; auto.
   Qed.
 
-  Lemma pool_step_value_preservation p v T σ i j T' σ':
-    pool_step p T σ j T' σ' →
+  (* Lemma pool_step_external_call_inv p T σ i T' σ' K fn arg ret :
+    T !! i = Some (fill K (of_call fn arg)) →
+    pool_step p T σ i T' σ' (Some (ExtEvent fn arg ret)) →
+    p !! fn = None ∧ after_external ret fn arg ∧ σ' = σ ∧
+    T' = <[i := fill K (of_val ret)]> T.
+  Proof.
+    intros Hlook Hstep.
+    apply pool_step_iff in Hstep as (e & e' & efs & Hprim & Hlook' & ->).
+    assert (e = fill K (of_call fn arg)) as -> by congruence.
+    destruct (prim_step_call_inv p K fn arg e' σ σ' efs (Some (ExtEvent fn arg ret)) Hprim)
+      as [Hknown | Hext].
+    - destruct Hknown as (fn_body & _Hp & _Heq & _Hσ & _Hefs & Hnone).
+      discriminate.
+    - destruct Hext as (Hpf_none & ret' & Hafter & He' & Hσ' & Hefs & Hev).
+      inversion Hev; subst.
+      repeat split; try done.
+      by rewrite right_id.
+  Qed. *)
+
+  Lemma pool_step_some_inv (p : prog Λ)
+    (T : tpool Λ) (σ : state Λ) (i : nat) (T' : tpool Λ) (σ' : state Λ)
+    (ev : ext_event (val:=val Λ)) :
+    pool_step p T σ i T' σ' (Some ev) →
+    ∃ K e fn arg ret,
+      fn = ee_fn ev ∧ arg = ee_arg ev ∧ ret = ee_ret ev ∧
+      ( T !! i = Some (fill K e)
+        ∧ to_call e = Some (fn, arg)
+        ∧ p !! fn = None
+        ∧ after_external ret fn arg ) ∧
+      T' = <[i := fill K (of_val ret)]> T ∧
+      σ' = σ.
+  Proof.
+    intros Hstep.
+    destruct ev as [fn arg ret].
+    apply pool_step_iff in Hstep as (eth & e2h & efs & Hprim & Hlook & ->).
+    destruct (prim_step_inv _ _ _ _ _ _ _ Hprim) as (K & e1 & e2 & -> & -> & Hbase).
+    pose proof (base_step_ext_event_inv p e1 σ e2 σ' efs fn arg ret Hbase)
+      as (Hclass & Hnone & Hafter & -> & -> & ->).
+    assert (to_call e1 = Some (fn, arg)) as Hcall.
+    { rewrite /to_call. rewrite Hclass. done. }
+    exists K, e1, fn, arg, ret.
+    repeat split; try done. 
+    by rewrite right_id /of_val.
+  Qed.
+
+  Lemma pool_step_value_preservation p v T σ i j T' σ' eo:
+    pool_step p T σ j T' σ' eo →
     T !! i = Some (of_val v) →
     T' !! i = Some (of_val v).
   Proof.
@@ -587,29 +690,45 @@ Section language.
       rewrite list_lookup_insert_ne; done.
   Qed.
 
-  Lemma pool_steps_value_preservation p v T σ i J T' σ':
-    pool_steps p T σ J T' σ' →
+  Lemma pool_steps_value_preservation p v T σ i J T' σ' eo:
+    pool_steps p T σ J T' σ' eo →
     T !! i = Some (of_val v) →
     T' !! i = Some (of_val v).
   Proof.
     induction 1; eauto using pool_step_value_preservation.
   Qed.
 
-  Lemma pool_steps_single p T σ i T' σ':
-    pool_step p T σ i T' σ' ↔
-    pool_steps p T σ [i] T' σ'.
+  Lemma pool_steps_single p T σ i T' σ' eo:
+    pool_step p T σ i T' σ' eo ↔
+    pool_steps p T σ [i] T' σ' (match eo with None => [] | Some e => [e] end).
   Proof.
     split.
     - intros Hstep; eauto using pool_steps.
-    - inversion 1 as [|????????? Hsteps]. subst; inversion Hsteps; by subst.
+    - inversion 1 as [|?????????? Hsteps]. 
+      inversion H0. subst.
+      destruct eo0, eo; simpl in H7; try congruence; subst.
   Qed.
 
-  Lemma pool_steps_trans p T T' T'' σ σ' σ'' I J:
-    pool_steps p T σ I T' σ' →
-    pool_steps p T' σ' J T'' σ'' →
-    pool_steps p T σ (I ++ J) T'' σ''.
+  Lemma pool_steps_trans p T T' T'' σ σ' σ'' I J t1 t2:
+    pool_steps p T σ I T' σ' t1 →
+    pool_steps p T' σ' J T'' σ'' t2 →
+    pool_steps p T σ (I ++ J) T'' σ'' (t1 ++ t2).
   Proof.
     induction 1; simpl; eauto using pool_steps.
+    destruct eo.
+    {
+      intros Hsteps2.
+      specialize (IHpool_steps Hsteps2) as Hsteps'.
+      rewrite -app_comm_cons.
+      eapply (Pool_steps_step _ _ _ _ _ _ _ _ _ (Some e) (t ++ t2));
+      [exact H|exact Hsteps'].
+    }
+    {
+      intros Hsteps2.
+      specialize (IHpool_steps Hsteps2) as Hsteps'.
+      eapply (Pool_steps_step _ _ _ _ _ _ _ _ _ None (t ++ t2));
+      [exact H|exact Hsteps'].
+    }
   Qed.
 
 
@@ -653,16 +772,16 @@ Section language.
     eapply threads_insert.
   Qed.
 
-  Lemma threads_pool_step p T σ i T' σ' :
-    pool_step p T σ i T' σ' →
+  Lemma threads_pool_step p T σ i T' σ' eo :
+    pool_step p T σ i T' σ' eo →
     threads T ⊆ threads T'.
   Proof.
     rewrite pool_step_iff; intros (e & e' & efs & Hstep & Hlook & ->).
     eapply threads_prim_step.
   Qed.
 
-  Lemma threads_pool_steps p T σ I T' σ' :
-    pool_steps p T σ I T' σ' →
+  Lemma threads_pool_steps p T σ I T' σ' t :
+    pool_steps p T σ I T' σ' t →
     threads T ⊆ threads T'.
   Proof.
     induction 1; first done.
@@ -672,10 +791,10 @@ Section language.
   (** Reaching Stuck States/Safety *)
   (* a thread pool has undefined behavior, if one of its threads has undefined behavior. *)
   Definition not_stuck_pool p T σ := ∀ e i, T !! i = Some e → not_stuck p e σ.
-  Definition pool_safe p T σ := ∀ T' σ' I, pool_steps p T σ I T' σ' → not_stuck_pool p T' σ'.
+  Definition pool_safe p T σ := ∀ T' σ' I t, pool_steps p T σ I T' σ' t → not_stuck_pool p T' σ'.
   Definition stuck_pool p T σ := (∃ e i, T !! i = Some e ∧ stuck p e σ).
   Definition pool_reach_stuck p T σ :=
-    ∃ T' σ' I, pool_steps p T σ I T' σ' ∧ stuck_pool p T' σ'.
+    ∃ T' σ' I t, pool_steps p T σ I T' σ' t ∧ stuck_pool p T' σ'.
 
   Lemma stuck_pool_not_not_stuck_pool p T σ :
     stuck_pool p T σ → ¬ not_stuck_pool p T σ.
@@ -689,34 +808,34 @@ Section language.
   Lemma pool_reach_stuck_not_safe p T σ :
     pool_reach_stuck p T σ → ¬ pool_safe p T σ.
   Proof.
-    intros (T' & σ' & I & Hsteps & Hstuck) Hsafe.
+    intros (T' & σ' & I & t & Hsteps & Hstuck) Hsafe.
     apply Hsafe in Hsteps. eapply stuck_pool_not_not_stuck_pool; done.
   Qed.
 
-  Lemma pool_step_singleton p e σ i σ' T:
-    pool_step p [e] σ i T σ' ↔
-    (∃ e' efs, prim_step p e σ e' σ' efs ∧ T = e' :: efs ∧ i = 0).
+  Lemma pool_step_singleton p e σ i σ' T eo :
+    pool_step p [e] σ i T σ' eo ↔
+    (∃ e' efs, prim_step p e σ e' σ' efs eo ∧ T = e' :: efs ∧ i = 0).
   Proof.
     rewrite pool_step_iff. destruct i; simpl; naive_solver.
   Qed.
 
-  Lemma pool_steps_values p T σ I T' σ' :
-    pool_steps p T σ I T' σ' →
+  Lemma pool_steps_values p T σ I T' σ' t :
+    pool_steps p T σ I T' σ' t →
     (∀ e, e ∈ T → is_Some (to_val e)) →
     T' = T ∧ σ = σ' ∧ I = [].
   Proof.
-    destruct 1 as [|T T' T'' σ σ' σ'' i I Hstep Hsteps]; eauto.
+    destruct 1 as [|T T' T'' σ σ' σ'' i I eo t Hstep Hsteps]; eauto.
     intros Hvals.
     eapply pool_step_iff in Hstep as (e & e' & efs & Hstep & Hlook & Hupd).
     opose proof* (Hvals e) as Irr; first by eapply list_elem_of_lookup_2.
     exfalso; eapply val_irreducible; eauto.
   Qed.
 
-  Lemma pool_step_fill_context p e K i j σ σ' T T':
-    pool_step p T σ j T' σ' →
+  Lemma pool_step_fill_context p e K i j σ σ' T T' eo:
+    pool_step p T σ j T' σ' eo →
     T !! i = Some e →
     ∃ e', T' !! i = Some e' ∧
-    pool_step p (<[i := fill K e]> T) σ j (<[i := fill K e']> T') σ'.
+    pool_step p (<[i := fill K e]> T) σ j (<[i := fill K e']> T') σ' eo.
   Proof.
     rewrite pool_step_iff; intros (e1 & e2 & efs & Hprim & Hlook & Hupd) Hlook1.
     destruct (decide (i = j)).
@@ -742,13 +861,13 @@ Section language.
       done.
   Qed.
 
-  Lemma pool_steps_fill_context p e K i I σ σ' T T':
-    pool_steps p T σ I T' σ' →
+  Lemma pool_steps_fill_context p e K i I σ σ' T T' t:
+    pool_steps p T σ I T' σ' t →
     T !! i = Some e →
     ∃ e', T' !! i = Some e' ∧
-    pool_steps p (<[i := fill K e]> T) σ I (<[i := fill K e']> T') σ'.
+    pool_steps p (<[i := fill K e]> T) σ I (<[i := fill K e']> T') σ' t.
   Proof.
-    induction 1 as [T σ|T T' T'' σ σ' σ'' j I Hstep Hsteps IH] in e.
+    induction 1 as [T σ|T T' T'' σ σ' σ'' j I eo t Hstep Hsteps IH] in e.
     - eauto 10 using pool_steps.
     - intros Hlook.
       eapply pool_step_fill_context in Hlook as (e' & Hlook' & Hstep'); last done.
@@ -756,10 +875,10 @@ Section language.
       eauto 10 using pool_steps.
   Qed.
 
-  Lemma pool_steps_safe p T I T' σ σ':
-    pool_steps p T σ I T' σ' → pool_safe p T σ → pool_safe p T' σ'.
+  Lemma pool_steps_safe p T I T' σ σ' t:
+    pool_steps p T σ I T' σ' t → pool_safe p T σ → pool_safe p T' σ'.
   Proof.
-    intros Hs1 Hsafe T'' σ'' I' Hsteps. eapply Hsafe. eapply pool_steps_trans; done.
+    intros Hs1 Hsafe T'' σ'' I' t' Hsteps. eapply Hsafe. eapply pool_steps_trans; done.
   Qed.
 
   Lemma pool_safe_insert_fill p T i e σ K :
@@ -767,7 +886,7 @@ Section language.
     pool_safe p (<[i := fill K e]> T) σ →
     pool_safe p T σ.
   Proof.
-    intros Hlook Hsafe T' σ' I Hsteps.
+    intros Hlook Hsafe T' σ' I t Hsteps.
     eapply (pool_steps_fill_context _ _ K) in Hsteps as (e' & Hlook' & Hsteps); last done.
     intros e'' j He''.
     destruct (decide (i = j)) as [-> | Hneq].
@@ -782,9 +901,9 @@ Section language.
     pool_reach_stuck p T σ →
     pool_reach_stuck p (<[i := fill K e]> T) σ.
   Proof.
-    intros Hlook (T' & σ' & I & Hsteps & Hstuck).
+    intros Hlook (T' & σ' & I & t & Hsteps & Hstuck).
     eapply (pool_steps_fill_context _ _ K) in Hsteps as (e' & Hlook' & Hsteps); last done.
-    exists (<[i:=fill K e']> T'), σ', I; split; first done.
+    exists (<[i:=fill K e']> T'), σ', I, t; split; first done.
     destruct Hstuck as (e'' & j & Hlook'' & Hstuck).
     destruct (decide (i = j)).
     - subst. exists (fill K e'), j. assert (e'' = e') as -> by naive_solver.
@@ -793,11 +912,11 @@ Section language.
     - exists e'', j. rewrite list_lookup_insert_ne //.
   Qed.
 
-  Lemma pool_steps_reach_stuck p T I T' σ σ':
-    pool_steps p T σ I T' σ' → pool_reach_stuck p T' σ' → pool_reach_stuck p T σ.
+  Lemma pool_steps_reach_stuck p T I T' σ σ' t:
+    pool_steps p T σ I T' σ' t → pool_reach_stuck p T' σ' → pool_reach_stuck p T σ.
   Proof.
-    intros H (e'' & σ'' & J & Hstep & Hstuck).
-    exists e'', σ'', (I ++ J). split; last assumption.
+    intros H (e'' & σ'' & J & t' & Hstep & Hstuck).
+    exists e'', σ'', (I ++ J), (t ++ t'). split; last assumption.
     by eapply pool_steps_trans.
   Qed.
 
@@ -815,32 +934,32 @@ Section language.
     - reflexivity.
   Qed.
 
-  Lemma pool_safe_call_in_prg p K T T' i I σ σ' f v:
+  Lemma pool_safe_call_in_prg p K T T' i I σ σ' f v t :
     pool_safe p T σ →
-    pool_steps p T σ I T' σ' →
+    pool_steps p T σ I T' σ' t →
     T' !! i = Some (fill K (of_call f v)) →
     (∃ fn', p !! f = Some fn') \/ (p !! f = None ∧ ∃ v', after_external v' f v).
   Proof.
     destruct (p !! f) as [fn'|] eqn:Hpf.
     - left; eauto.
     - intros Hsafe Hsteps Hlook. right. split; first done.
-      specialize (Hsafe _ _ _ Hsteps) as Hnstuck.
+      specialize (Hsafe _ _ _ _ Hsteps) as Hnstuck.
       specialize (Hnstuck _ i Hlook) as [Hval | Hred].
       + destruct Hval as [? Hval']. 
         pose proof (to_val_fill_of_call K f v) as Hofcall.
         rewrite Hofcall in Hval'. inversion Hval'.
-      + destruct Hred as (e'' & σ'' & efs & Hprim).
-        pose proof (prim_step_call_inv p K f v e'' σ' σ'' efs Hprim) as [Hknown | [Hnone [v' [Hafter [Heq1 [Heq2 Heq3]]]]]].
+      + destruct Hred as (e'' & σ'' & efs & t' & Hprim).
+        pose proof (prim_step_call_inv p K f v e'' σ' σ'' efs t' Hprim) as [Hknown | [Hnone [v' [Hafter [Heq1 [Heq2 Heq3]]]]]].
         * rewrite Hpf in Hknown. destruct Hknown as (? & ? & ? & ? & ?). congruence.
         * exists v'. auto.
   Qed.
 
   (** Some theory for sub-pools
       (needed for the single-thread "reach stuck" further down) *)
-  Lemma pool_step_sub_pool p T1 T1' σ i T2 σ' :
-    pool_step p T1 σ i T1' σ' →
+  Lemma pool_step_sub_pool p T1 T1' σ i T2 σ' eo :
+    pool_step p T1 σ i T1' σ' eo →
     T1 ⊆+ T2 →
-    ∃ T2' j, T1' ⊆+ T2' ∧ pool_step p T2 σ j T2' σ'.
+    ∃ T2' j, T1' ⊆+ T2' ∧ pool_step p T2 σ j T2' σ' eo.
   Proof.
     intros (e & e' & efs & Hstep & Hlook & ->)%pool_step_iff Hsub.
     eapply lookup_submseteq in Hsub as Hidx; last done.
@@ -851,12 +970,12 @@ Section language.
     eapply submseteq_insert; eauto.
   Qed.
 
-  Lemma pool_steps_sub_pool p T1 T1' σ I T2 σ' :
-    pool_steps p T1 σ I T1' σ' →
+  Lemma pool_steps_sub_pool p T1 T1' σ I T2 σ' t :
+    pool_steps p T1 σ I T1' σ' t →
     T1 ⊆+ T2 →
-    ∃ T2' J, T1' ⊆+ T2' ∧ pool_steps p T2 σ J T2' σ'.
+    ∃ T2' J, T1' ⊆+ T2' ∧ pool_steps p T2 σ J T2' σ' t.
   Proof.
-    induction 1 as [|T1 T1' T1'' σ σ' σ'' i I Hstep Hsteps IH] in T2; first by eauto using pool_steps.
+    induction 1 as [|T1 T1' T1'' σ σ' σ'' i I eo t Hstep Hsteps IH] in T2; first by eauto using pool_steps.
     intros Hsub; eapply pool_step_sub_pool in Hstep as (T2' & j & Hpool & Hstep); last done.
     edestruct IH as (? & ? & ? & ?); eauto 10 using pool_steps.
   Qed.
@@ -866,7 +985,7 @@ Section language.
     T1 ⊆+ T2 →
     pool_safe p T1 σ.
   Proof.
-    intros Hsafe Hsub T' σ' I Hsteps e i He.
+    intros Hsafe Hsub T' σ' I t Hsteps e i He.
     eapply pool_steps_sub_pool in Hsteps as (T2' & J & Hsub' & Hsteps'); last done.
     eapply lookup_submseteq in Hsub' as (j & Hlook'); last done.
     eapply Hsafe; done.
@@ -877,9 +996,9 @@ Section language.
     T1 ⊆+ T2 →
     pool_reach_stuck p T2 σ.
   Proof.
-    intros (T1' & σ' & I & Hsteps & Hstuck) Hsub.
+    intros (T1' & σ' & I & t & Hsteps & Hstuck) Hsub.
     eapply pool_steps_sub_pool in Hsteps as (T2' & J & Hsub' & Hsteps'); last done.
-    exists T2', σ', J; split; first done.
+    exists T2', σ', J, t; split; first done.
     destruct Hstuck as (e & i & Hlook & Hstuck).
     eapply lookup_submseteq in Hsub' as (j & Hlook'); last done.
     exists e, j; split; eauto.
@@ -888,13 +1007,14 @@ Section language.
   (** we define the one-thread versions of the above pool notions and lemmas *)
   Definition reach_stuck p e σ := pool_reach_stuck p [e] σ.
   Definition safe p e σ := pool_safe p [e] σ.
-  Definition step_no_fork p e σ e' σ' := prim_step p e σ e' σ' [].
-  Inductive steps_no_fork (p: prog Λ): expr Λ → state Λ → expr Λ → state Λ → Prop :=
-    | no_forks_refl e σ: steps_no_fork p e σ e σ
-    | no_forks_step e e' e'' σ σ' σ'':
-      step_no_fork p e σ e' σ' →
-      steps_no_fork p e' σ' e'' σ'' →
-      steps_no_fork p e σ e'' σ''.
+  Definition step_no_fork_and_extcall p e σ e' σ' := prim_step p e σ e' σ' [] None.
+  Local Notation trace := (trace (val := val Λ)).
+  Inductive steps_no_fork_and_extcall (p: prog Λ): expr Λ → state Λ → expr Λ → state Λ → Prop :=
+    | no_forks_and_extcall_refl e σ: steps_no_fork_and_extcall p e σ e σ
+    | no_forks_and_extcall_step e e' e'' σ σ' σ'':
+      step_no_fork_and_extcall p e σ e' σ' →
+      steps_no_fork_and_extcall p e' σ' e'' σ'' →
+      steps_no_fork_and_extcall p e σ e'' σ''.
 
   Lemma pool_safe_threads_safe p T σ i e:
     pool_safe p T σ →
@@ -919,18 +1039,18 @@ Section language.
 
   Lemma stuck_reach_stuck P e σ:
     stuck P e σ → reach_stuck P e σ.
-  Proof. intros Hs; exists [e], σ, []. split; [constructor|]. by eexists _, 0. Qed.
+  Proof. intros Hs; exists [e], σ, [], []. split; [constructor|]. by eexists _, 0. Qed.
 
   Lemma fill_no_fork p e e' σ σ' K :
-    step_no_fork p e σ e' σ' → step_no_fork p (fill K e) σ (fill K e') σ'.
+    step_no_fork_and_extcall p e σ e' σ' → step_no_fork_and_extcall p (fill K e) σ (fill K e') σ'.
   Proof.
     intros ?; by eapply fill_prim_step.
   Qed.
 
   Lemma fill_no_forks p e e' σ σ' K :
-    steps_no_fork p e σ e' σ' → steps_no_fork p (fill K e) σ (fill K e') σ'.
+    steps_no_fork_and_extcall p e σ e' σ' → steps_no_fork_and_extcall p (fill K e) σ (fill K e') σ'.
   Proof.
-    induction 1; eauto using steps_no_fork, fill_no_fork.
+    induction 1; eauto using steps_no_fork_and_extcall, fill_no_fork.
   Qed.
 
   Lemma fill_reach_stuck p e σ K :
@@ -945,36 +1065,40 @@ Section language.
     intros Hsafe. eapply (pool_safe_insert_fill _ [e] 0); done.
   Qed.
 
-  Lemma no_forks_pool_steps_single_thread p e σ e' σ':
-    steps_no_fork p e σ e' σ' →
-    (∃ I, pool_steps p [e] σ I [e'] σ').
+  Lemma no_forks_pool_steps_single_thread p e σ e' σ' :
+    steps_no_fork_and_extcall p e σ e' σ' →
+    (∃ I, pool_steps p [e] σ I [e'] σ' []).
   Proof.
     induction 1 as [|e e' e'' σ σ' σ'' step_no_fork _ IH]; eauto using pool_steps.
     destruct IH as (I & Hsteps). exists (0 :: I).
-    econstructor; first eapply pool_step_singleton; eauto 10.
+    eapply (Pool_steps_step _ _ _ _ _ _ _ _ _ None []).
+      - apply (proj2 (pool_step_singleton p e σ 0 σ' [e'] None)).
+        exists e', ([] : list (expr Λ)).
+        split; [exact step_no_fork|]. split; [done|done].
+      - exact Hsteps.
   Qed.
 
-  Lemma prim_step_pool_step T i p e σ e' σ' efs :
-    prim_step p e σ e' σ' efs →
+  Lemma prim_step_pool_step T i p e σ e' σ' efs eo :
+    prim_step p e σ e' σ' efs eo →
     T !! i = Some e →
-    pool_step p T σ i (<[i := e']> T ++ efs) σ'.
+    pool_step p T σ i (<[i := e']> T ++ efs) σ' eo .
   Proof.
     intros ??. eapply pool_step_iff. eauto 10.
   Qed.
 
   Lemma no_fork_pool_step T i p e σ e' σ' :
-    step_no_fork p e σ e' σ' →
+    step_no_fork_and_extcall p e σ e' σ' →
     T !! i = Some e →
-    pool_step p T σ i (<[i := e']> T) σ'.
+    pool_step p T σ i (<[i := e']> T) σ' None.
   Proof.
     intros Hnf Hlook. eapply prim_step_pool_step in Hnf; eauto.
     by rewrite right_id in Hnf.
   Qed.
 
-  Lemma no_forks_pool_steps T i p e σ e' σ':
-    steps_no_fork p e σ e' σ' →
+  Lemma no_forks_pool_steps T i p e σ e' σ' :
+    steps_no_fork_and_extcall p e σ e' σ' →
     T !! i = Some e →
-    ∃ I, pool_steps p T σ I (<[i := e']> T) σ' ∧ ((list_to_set I: gset nat) ⊆ {[i]}).
+    ∃ I, pool_steps p T σ I (<[i := e']> T) σ' [] ∧ ((list_to_set I: gset nat) ⊆ {[i]}).
   Proof.
     induction 1 as [|e e' e'' σ σ' σ'' Hstep Hsteps IH] in T; intros Hlook.
     - exists []. rewrite list_insert_id //. split; first constructor.
@@ -984,15 +1108,15 @@ Section language.
       { eapply list_lookup_insert_eq, lookup_lt_Some, Hlook. }
       exists (i :: I). split; last set_solver.
       rewrite list_insert_insert_eq in Hsteps'.
-      econstructor; done.
+      apply (Pool_steps_step _ _ (<[i:=e']> T) _ _ σ' _ _ _ None []); auto.
   Qed.
 
-
-  Lemma no_forks_then_prim_step_pool_steps T i p e σ e' σ' e'' σ'' efs:
-    steps_no_fork p e σ e' σ' →
-    prim_step p e' σ' e'' σ'' efs →
+  Lemma no_forks_then_prim_step_pool_steps T i p e σ e' σ' e'' σ'' efs eo :
+    steps_no_fork_and_extcall p e σ e' σ' →
+    prim_step p e' σ' e'' σ'' efs eo →
     T !! i = Some e →
-    ∃ I, pool_steps p T σ I (<[i := e'']> T ++ efs) σ'' ∧ ((list_to_set I: gset nat) = {[i]}).
+    ∃ I, pool_steps p T σ I (<[i := e'']> T ++ efs) σ'' ([] ++ match eo with None => [] | Some ev => [ev] end)  
+      ∧ ((list_to_set I: gset nat) = {[i]}).
   Proof.
     intros Hnfs Hprim Hlook. eapply no_forks_pool_steps in Hnfs as (I & Hsteps & Hsub); last done.
     exists (I ++ [i]); split; last set_solver.
@@ -1004,17 +1128,17 @@ Section language.
 
   Lemma pool_reach_stuck_no_forks π p T e e' σ σ':
     T !! π = Some e →
-    steps_no_fork p e σ e' σ' → pool_reach_stuck p (<[π := e']>T) σ' → pool_reach_stuck p T σ.
+    steps_no_fork_and_extcall p e σ e' σ' → pool_reach_stuck p (<[π := e']>T) σ' → pool_reach_stuck p T σ.
   Proof.
     intros HT Hnfs Hrs.
     pose proof no_forks_pool_steps _ _ _ _ _ _ _ Hnfs HT as [? [??]].
     by apply: pool_steps_reach_stuck.
   Qed.
 
-  Lemma pool_safe_no_forks p T e σ i e' σ':
+  Lemma pool_safe_no_forks p T e σ i e' σ' :
     pool_safe p T σ →
     T !! i = Some e →
-    steps_no_fork p e σ e' σ' →
+    steps_no_fork_and_extcall p e σ e' σ' →
     pool_safe p (<[i := e']>T) σ'.
   Proof.
     intros Hsafe HT Hnfs.
@@ -1022,9 +1146,9 @@ Section language.
     by apply: pool_steps_safe.
   Qed.
 
-  Lemma safe_call_in_prg p K e σ σ' f v:
+  Lemma safe_call_in_prg p K e σ σ' f v :
     safe p e σ →
-    steps_no_fork p e σ (fill K (of_call f v)) σ' →
+    steps_no_fork_and_extcall p e σ (fill K (of_call f v)) σ' →
     (∃ fn, p !! f = Some fn) \/ (p !! f = None ∧ ∃ v', after_external v' f v).
   Proof.
     intros H1 (I & Hsteps)%no_forks_pool_steps_single_thread.
@@ -1032,7 +1156,7 @@ Section language.
   Qed.
 
   Lemma no_forks_val p v σ e' σ' :
-    steps_no_fork p (of_val v) σ e' σ' → e' = of_val v ∧ σ' = σ.
+    steps_no_fork_and_extcall p (of_val v) σ e' σ' → e' = of_val v ∧ σ' = σ.
   Proof.
     intros (I & Hsteps)%no_forks_pool_steps_single_thread.
     eapply pool_steps_values in Hsteps; first naive_solver.
@@ -1042,7 +1166,7 @@ Section language.
 
   Lemma val_safe p v σ : safe p (of_val v) σ.
   Proof.
-    intros T' σ' I Hsteps e i Hlookup.
+    intros T' σ' I t Hsteps e i Hlookup.
     eapply pool_steps_values in Hsteps as (-> & -> & ->); last first.
     { intros e' Hel. assert (e' = of_val v) as -> by set_solver.
       rewrite to_of_val; eauto. }
@@ -1051,33 +1175,38 @@ Section language.
     left. rewrite to_of_val. eauto.
   Qed.
 
-  Lemma reach_stuck_no_forks P e σ e' σ':
-    reach_stuck P e' σ' → steps_no_fork P e σ e' σ' →  reach_stuck P e σ.
+  Lemma reach_stuck_no_forks P e σ e' σ' :
+    reach_stuck P e' σ' → steps_no_fork_and_extcall P e σ e' σ' → reach_stuck P e σ.
   Proof.
-    intros (T'' & σ'' & I & Hsteps & Hstuck) (J & Hnfs)%no_forks_pool_steps_single_thread.
-    exists T'', σ'', (J ++ I). split; last done.
+    intros (T'' & σ'' & I & t' & Hsteps & Hstuck) (J & Hnfs)%no_forks_pool_steps_single_thread.
+    exists T'', σ'', (J ++ I), ([] ++ t'). split; last done.
     by eapply pool_steps_trans.
   Qed.
 
-  Lemma safe_no_forks P e σ e' σ':
-    safe P e σ → steps_no_fork P e σ e' σ' → safe P e' σ'.
+  Lemma safe_no_forks P e σ e' σ' :
+    safe P e σ → steps_no_fork_and_extcall P e σ e' σ' → safe P e' σ'.
   Proof.
     intros Hsafe (J & Hnfs)%no_forks_pool_steps_single_thread T'' σ'' I Hsteps e'' i Hlookup.
     eapply Hsafe. { eapply pool_steps_trans; done. }
-    done.
   Qed.
 
-  Lemma no_forks_trans P e σ e' σ' e'' σ'':
-    steps_no_fork P e σ e' σ' → steps_no_fork P e' σ' e'' σ'' → steps_no_fork P e σ e'' σ''.
+  Lemma no_forks_trans P e σ e' σ' e'' σ'' :
+    steps_no_fork_and_extcall P e σ e' σ' → steps_no_fork_and_extcall P e' σ' e'' σ''
+     → steps_no_fork_and_extcall P e σ e'' σ''.
   Proof.
-    induction 1; eauto using steps_no_fork.
+    induction 1; auto.
+    eauto using steps_no_fork_and_extcall.
   Qed.
 
-  Lemma no_forks_inv_r P e σ e' σ':
-    steps_no_fork P e σ e' σ' → (e' = e ∧ σ' = σ) ∨ (∃ e'' σ'', steps_no_fork P e σ e'' σ'' ∧ step_no_fork P e'' σ'' e' σ').
+  Lemma no_forks_inv_r P e σ e' σ' :
+    steps_no_fork_and_extcall P e σ e' σ' → 
+      (e' = e ∧ σ' = σ) ∨ 
+      (∃ e'' σ'', 
+        steps_no_fork_and_extcall P e σ e'' σ''
+        ∧ step_no_fork_and_extcall P e'' σ'' e' σ').
   Proof.
     induction 1 as [|e e' e'' σ σ' σ'' Hstep Hsteps IH]; first by eauto.
-    destruct IH as [(-> & ->)|(e''' & σ''' & Hnfs & Hnf)]; eauto 10 using steps_no_fork.
+    destruct IH as [(-> & ->)|(e''' & σ''' & Hnfs & Hnf)]; eauto 10 using steps_no_fork_and_extcall.
   Qed.
 
 End language.
@@ -1107,32 +1236,32 @@ Section safe_reach.
     under the assumption that this is a [safe] configuration,
      one can reach e' in σ' such that Φ e' σ' holds. *)
   Definition safe_reach (P : prog Λ) (e : expr Λ) (σ : state Λ) (Φ : expr Λ → state Λ → Prop) : Prop :=
-    safe P e σ → ∃ e' σ', steps_no_fork P e σ e' σ' ∧ Φ e' σ'.
+    safe P e σ → ∃ e' σ', steps_no_fork_and_extcall P e σ e' σ' ∧ Φ e' σ'.
 
   Lemma safe_reach_refl p e σ (Φ : _ → _ → Prop):
     Φ e σ → safe_reach p e σ Φ.
-  Proof. move => ? ?. eexists _, _ => /=. split; [|done]. by apply: no_forks_refl. Qed.
+  Proof. move => ? ?. eexists _, _ => /=. split; [|done]. by apply: no_forks_and_extcall_refl. Qed.
 
   Lemma safe_reach_mono p e σ (Φ1 Φ2 : _ → _ → Prop):
     safe_reach p e σ Φ1 → (∀ e σ, Φ1 e σ → Φ2 e σ) → safe_reach p e σ Φ2.
   Proof. intros Hsr ? (? & ? & ? & ?)%Hsr. eexists _, _. naive_solver. Qed.
 
   Lemma safe_reach_no_forks p e σ e' σ' (Φ : _ → _ → Prop):
-    steps_no_fork p e σ e' σ' → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
+    steps_no_fork_and_extcall p e σ e' σ' → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
   Proof.
     intros Hsteps Hsr Hsafe. specialize (safe_no_forks _ _ _ _ _ Hsafe Hsteps) as (?&?&?&?)%Hsr.
     eexists _, _. split; last done. by apply: no_forks_trans.
   Qed.
 
   Lemma safe_reach_step p e σ e' σ' (Φ : _ → _ → Prop):
-    prim_step p e σ e' σ' [] → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
+    prim_step p e σ e' σ' [] None → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
   Proof.
     move => ??. apply: safe_reach_no_forks; [|done].
-    apply: no_forks_step; [done|]. apply: no_forks_refl.
+    apply: no_forks_and_extcall_step;[done|]. apply: no_forks_and_extcall_refl.
   Qed.
 
   Lemma safe_reach_base_step p e σ e' σ' (Φ : _ → _ → Prop):
-    base_step p e σ e' σ' [] → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
+    base_step p e σ e' σ' [] None → safe_reach p e' σ' Φ → safe_reach p e σ Φ.
   Proof. move => ??. apply: safe_reach_step; [|done]. by apply: base_prim_step. Qed.
 
   Lemma fill_safe_reach p e σ Φ Ks:
