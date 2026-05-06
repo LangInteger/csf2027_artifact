@@ -16,7 +16,7 @@ Class simulirisGS (PROP : bi) (Λ : language) := SimulirisGS {
   state_interp : prog Λ → state Λ → prog Λ → state Λ → list (expr Λ) → PROP;
   state_interp_pure_prim_step P_t σ_t P_s σ_s e_s T π e_s':
     T !! π = Some e_s →
-    (∀ σ_s, prim_step P_s e_s σ_s e_s' σ_s []) →
+    (∀ σ_s, prim_step P_s e_s σ_s e_s' σ_s [] None) →
     state_interp P_t σ_t P_s σ_s T -∗
     state_interp P_t σ_t P_s σ_s (<[π:=e_s']>T);
   (* external function call relation *)
@@ -69,24 +69,24 @@ Section fix_lang.
         state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ -∗ |==>
       (* base case *)
-      (∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      (∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t e_s')
 
       ∨ (* step case *)
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ -∗ |==>
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ -∗ |==>
         (* stuttering *)
         (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ least_rec Φ π e_t' e_s) ∨
         (* take a step *)
         (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
-          ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
-          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s⌝ ∗
+          ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
           state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗ greatest_rec Φ π e_t' e_s'' ∗
           [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, greatest_rec (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s))
 
       ∨ (* call case *)
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
-        ⌜steps_no_fork P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
+        ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
         ext_rel π v_t v_s ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
         (∀ v_t v_s, ext_rel π v_t v_s -∗ greatest_rec Φ π (fill K_t (of_val v_t)) (fill K_s' (of_val v_s)) ))
     )%I.
@@ -288,17 +288,17 @@ Section fix_lang.
     (∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ -∗ |==>
       (* base case *)
-      (∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      (∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t e_s')
 
       ∨ (* step case *)
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ -∗ |==>
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ -∗ |==>
         (* stuttering *)
         (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ sim_expr Φ π e_t' e_s) ∨
         (* take a step *)
         (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
-          ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
-          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s⌝ ∗
+          ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
           state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗
           sim_expr Φ π e_t' e_s'' ∗
           [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, sim_expr (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s))
@@ -306,7 +306,7 @@ Section fix_lang.
       ∨ (* call case *)
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
-        ⌜steps_no_fork P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
+        ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
         ext_rel π v_t v_s ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
         (∀ v_t v_s, ext_rel π v_t v_s -∗ sim_expr Φ π (fill K_t (of_val v_t)) (fill K_s' (of_val v_s))))
     )%I.
@@ -565,7 +565,7 @@ Section fix_lang.
     - iModIntro. iRight; iLeft. iDestruct "Hstep" as "[%Hred Hstep]".
       iSplitR. { iPureIntro. by apply fill_reducible. }
       iIntros (e_t' efs σ_t') "%Hstep".
-      destruct (fill_reducible_prim_step _ _ _ _ _ _ _ Hred Hstep) as (e_t'' & -> & Hstep').
+      destruct (fill_reducible_prim_step _ _ _ _ _ _ _ None Hred Hstep) as (e_t'' & -> & Hstep').
       iMod ("Hstep" with "[]") as "Hstep". { iPureIntro. apply Hstep'. }
       iModIntro. iDestruct "Hstep" as "[(Hnf & Hstate & Hstutter) | Hstep]".
       + iLeft. iFrame. by iApply "Hstutter".
@@ -619,8 +619,8 @@ Section fix_lang.
     (∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
       ⌜reducible P_t e_t σ_t⌝ ∗
-      ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ ==∗
-      ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜step_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
+      ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜step_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
       state_interp P_t σ_t' P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t' e_s')%I.
 
   Lemma sim_expr_paco F Φ π e_t e_s:
@@ -742,19 +742,19 @@ Section fix_lang.
     iModIntro. iRight. iLeft.
     rewrite /progs_are; iDestruct ("Prog" with "SI") as "[% %]"; subst P_t' P_s'; iClear "Prog".
     iSplit.
-    - iPureIntro. eapply base_prim_reducible. eexists _, _, _.
+    - iPureIntro. eapply base_prim_reducible. eexists _, _, _, _.
       by eapply call_base_step_intro.
     - iIntros (e_t' efs σ_t' Hstep). iModIntro.
-      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs) as Hext.
+      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs None) as Hext.
       assert (fill empty_ectx (of_call f v_t) = of_call f v_t) as Hfillemp. {
         rewrite fill_empty. done.
       }
       rewrite Hfillemp in Hext. clear Hfillemp. 
       pose proof (Hext Hstep) as [Hextsome | Hextnone].
-      * destruct Hextsome as (fn_t' & Heq & -> & -> & ->).
+      * destruct Hextsome as (fn_t' & Heq & -> & -> & ->&Hnone).
         rewrite fill_empty in Hstep. iRight.
         iExists _, _, _, _, _. iSplit; last iSplit; last iSplitL "SI".
-        + iPureIntro. eapply no_forks_refl.
+        + iPureIntro. eapply no_forks_and_extcall_refl.
         + iPureIntro. eapply base_prim_step, call_base_step_intro, Hsrc.
         + rewrite app_nil_r. iApply (state_interp_pure_prim_step with "SI"); [done|]. intros ?.
           eapply fill_prim_step. eapply base_prim_step, call_base_step_intro, Hsrc.
@@ -822,7 +822,7 @@ Section fix_lang.
   Lemma sim_step_source e_t e_s Φ π :
     (∀ P_s σ_s P_t σ_t T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
-         ∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+         ∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
                        state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ e_t ⪯{π} e_s' [{ Φ }]) -∗
     e_t ⪯{π} e_s [{ Φ }].
   Proof.
@@ -860,8 +860,8 @@ Section fix_lang.
     (∀ P_t P_s σ_t σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
       ⌜reducible P_t e_t σ_t⌝ ∗
-      ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ ==∗
-      ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
+      ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t' P_s σ_s' (<[π:=fill K_s e_s']>T_s) ∗ e_t' ⪯{π} e_s' [{ Φ }]) -∗
     e_t ⪯{π} e_s [{ Φ }].
   Proof.
@@ -880,7 +880,7 @@ Section fix_lang.
   Definition source_red_rec (Ψ : expr Λ → PROP) π (rec : exprO → PROP) e_s :=
     (∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
-      (∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      (∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ rec e_s')
       ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_s))%I.
 
@@ -933,7 +933,7 @@ Section fix_lang.
     source_red e_s π Ψ ⊣⊢
       ∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s) ∧
           pool_safe P_s T_s σ_s⌝ ==∗
-        (∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ source_red e_s' π Ψ)
+        (∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ source_red e_s' π Ψ)
         ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_s).
   Proof. rewrite source_red_eq /= source_red_def_unfold //. Qed.
 
@@ -941,22 +941,22 @@ Section fix_lang.
     source_red e_s π Ψ -∗
     ∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
-      ∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗ Ψ e_s' ∗ state_interp P_t σ_t P_s σ_s' (<[π:=fill K_s e_s']>T_s).
+      ∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗ Ψ e_s' ∗ state_interp P_t σ_t P_s σ_s' (<[π:=fill K_s e_s']>T_s).
   Proof.
     iIntros "H". rewrite source_red_eq.
     iApply (source_red_ind _ (λ e_s, ∀ P_t σ_t P_s σ_s  T_s K_s,
        state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s) ∧ pool_safe P_s T_s σ_s⌝ ==∗
-        ∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗ Ψ e_s' ∗ state_interp P_t σ_t P_s σ_s' (<[π:=fill K_s e_s']>T_s))%I);
+        ∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗ Ψ e_s' ∗ state_interp P_t σ_t P_s σ_s' (<[π:=fill K_s e_s']>T_s))%I);
     last done.
     clear e_s. iModIntro. iIntros (e_s) "IH". iIntros (P_t σ_t P_s σ_s T_s K_s) "[HSI [% %]]".
     rewrite /source_red_rec.
     iMod ("IH" with "[$HSI //]") as "IH".
     iDestruct "IH" as "[Hstep | [Hstate Hp]]"; first last.
-    { iModIntro. iExists e_s, σ_s. rewrite list_insert_id //. iFrame. iPureIntro. eapply no_forks_refl. }
+    { iModIntro. iExists e_s, σ_s. rewrite list_insert_id //. iFrame. iPureIntro. eapply no_forks_and_extcall_refl. }
     iDestruct "Hstep" as (e_s' σ_s') "(% & Hstate & IH)".
     iMod ("IH" with "[$Hstate]") as (e_s'' σ_s'') "(% & Hp & Hs)".
     { iPureIntro. rewrite list_lookup_insert_eq; [ | by apply: lookup_lt_Some]. split; [done|].
-      apply: pool_safe_no_forks; [done..|]. apply fill_no_forks. eauto using no_forks_step, no_forks_refl. }
+      apply: pool_safe_no_forks; [done..|]. apply fill_no_forks. eauto using no_forks_and_extcall_step, no_forks_and_extcall_refl. }
     iModIntro. rewrite list_insert_insert_eq.
     iExists e_s'', σ_s''; iFrame. iPureIntro. by apply: no_forks_trans.
   Qed.
@@ -972,7 +972,7 @@ Section fix_lang.
     (* FIXME: quantification order is inconsistent with simulation relation. *)
     (∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
-      (∃ e_s' σ_s', ⌜steps_no_fork P_s e_s σ_s e_s' σ_s'⌝ ∗
+      (∃ e_s' σ_s', ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ source_red e_s' π Ψ)) -∗
     source_red e_s π Ψ.
   Proof.
@@ -996,7 +996,7 @@ Section fix_lang.
   Proof.
     iIntros "Hupd". iApply source_red_step.
     iIntros (??????) "[Hs [% _]]". iExists _, _. rewrite list_insert_id //.
-    iMod ("Hupd" with "Hs") as "[$ $]". iPureIntro. apply: no_forks_refl.
+    iMod ("Hupd" with "Hs") as "[$ $]". iPureIntro. apply: no_forks_and_extcall_refl.
   Qed.
 
   Lemma source_red_pool_reach_stuck e_s π Ψ :
@@ -1024,7 +1024,7 @@ Section fix_lang.
   Proof.
     iIntros "Hstuck". iApply source_red_reach_stuck.
     iIntros (?????) "SI". iMod ("Hstuck" with "SI") as "%Hstuck". iModIntro.
-    iPureIntro. eexists [e_s], _, []. split; eauto using Pool_steps_refl.
+    iPureIntro. eexists [e_s], _, [], _. split; eauto using Pool_steps_refl.
     exists e_s, 0. split; done.
   Qed.
 
@@ -1066,7 +1066,7 @@ Section fix_lang.
   (** ** same thing for target *)
   Definition target_red_rec (Ψ : expr Λ → PROP) (rec : exprO → PROP) e_t :=
     (∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ ==∗
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
         ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ rec e_t')
       ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_t))%I.
 
@@ -1110,7 +1110,7 @@ Section fix_lang.
   Lemma target_red_unfold e_t Ψ :
     target_red e_t Ψ ⊣⊢
       ∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-        (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ ==∗
+        (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
           ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)
         ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_t).
   Proof. rewrite target_red_eq; simpl. by rewrite target_red_def_unfold. Qed.
@@ -1133,7 +1133,7 @@ Section fix_lang.
 
   Lemma target_red_step Ψ e_t :
     (∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-      (⌜ reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t⌝ ==∗
+      (⌜ reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
         ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)) -∗
     target_red e_t Ψ .
   Proof.
