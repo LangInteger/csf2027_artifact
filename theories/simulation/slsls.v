@@ -73,16 +73,17 @@ Section fix_lang.
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t e_s')
 
       ∨ (* step case *)
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ -∗ |==>
-        (* stuttering *)
-        (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ least_rec Φ π e_t' e_s) ∨
-        (* take a step *)
-        (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
-          ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
-          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
-          state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗ greatest_rec Φ π e_t' e_s'' ∗
-          [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, greatest_rec (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s))
-
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t' eo, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo⌝ -∗ |==>
+        ⌜eo = None⌝ ∗ (
+          (* stuttering *)
+          (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ least_rec Φ π e_t' e_s) ∨
+          (* take a step *)
+          (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
+            ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+            ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
+            state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗ greatest_rec Φ π e_t' e_s'' ∗
+            [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, greatest_rec (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s)
+        ))
       ∨ (* call case *)
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
@@ -102,8 +103,12 @@ Section fix_lang.
     iMod ("Hsim" with "Ha") as "[Hval | [Hstep | Hcall]]"; iModIntro.
     + iLeft. iApply "Hval".
     + iRight; iLeft. iDestruct "Hstep" as "[Hred Hr]"; iFrame "Hred".
-      iIntros (e_t' efs_t σ_t') "Hstep". iMod ("Hr" with "Hstep") as "[Hstay | Hstep]"; iModIntro.
-      { iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply "Hleast". }
+      iIntros (e_t' efs_t σ_t' eo) "Hstep". 
+      (* I-destruct daytoy a pure equality ⌜eo = None⌝ ken isukat iti goal *)
+      iMod ("Hr" with "Hstep") as "[-> [Hstay | Hstep]]"; iModIntro.
+      (* Solbaren daytoy ⌜None = None⌝ a paset ti goal *)
+      { iSplitR "Hstay". - auto. - iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply "Hleast". }
+      iSplitR; auto.
       iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5"; first by iApply "Hgreatest".
@@ -126,9 +131,9 @@ Section fix_lang.
     + iLeft. iDestruct "Hval" as (e_s' σ_s') "(Hnf & SI & HΦ)".
       iExists e_s', σ_s'. iFrame. by iApply "HΦΨ".
     + iRight; iLeft. iDestruct "Hstep" as "[Hred Hr]"; iFrame "Hred".
-      iIntros (e_t' efs_t σ_t') "Hstep". iMod ("Hr" with "Hstep") as "[Hstay | Hstep]"; iModIntro.
-      { iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply ("Hleast" with "HΦΨ H1"). }
-      iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
+      iIntros (e_t' efs_t σ_t' eo) "Hstep". iMod ("Hr" with "Hstep") as "[-> [Hstay | Hstep]]"; iModIntro.
+      { iSplitR; auto. iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply ("Hleast" with "HΦΨ H1"). }
+      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5 HΦΨ"; first by iApply ("Hgreatest" with "HΦΨ H5").
       iApply (big_sepL2_impl with "H6 []"); simpl.
@@ -292,17 +297,18 @@ Section fix_lang.
         state_interp P_t σ_t P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t e_s')
 
       ∨ (* step case *)
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ -∗ |==>
-        (* stuttering *)
-        (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ sim_expr Φ π e_t' e_s) ∨
-        (* take a step *)
-        (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
-          ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
-          ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
-          state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗
-          sim_expr Φ π e_t' e_s'' ∗
-          [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, sim_expr (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s))
-
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' efs_t σ_t' eo, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo⌝ -∗ |==>
+        ⌜eo = None⌝ ∗ (
+          (* stuttering *)
+          (⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ sim_expr Φ π e_t' e_s) ∨
+          (* take a step *)
+          (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
+            ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+            ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
+            state_interp P_t σ_t' P_s σ_s'' (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗
+            sim_expr Φ π e_t' e_s'' ∗
+            [∗ list] π'↦e_t; e_s ∈ efs_t; efs_s, sim_expr (lift_post (ext_rel (length T_s + π'))) (length T_s + π') e_t e_s)
+        ))
       ∨ (* call case *)
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
@@ -432,9 +438,9 @@ Section fix_lang.
     + iLeft. iDestruct "Hval" as (e_s' σ_s') "(Hnf & SI & HΦ)".
       iExists e_s', σ_s'. iFrame. by iApply "Hmon".
     + iModIntro; iRight; iLeft. iDestruct "Hstep" as "[Hred Hr]"; iFrame "Hred".
-      iIntros (e_t' efs_t σ_t') "Hstep". iMod ("Hr" with "Hstep") as "[Hstay | Hstep]"; iModIntro.
-      { iLeft. iDestruct "Hstay" as "[$ [$ H1]]". rewrite /F_ind. iApply ("H1" with "Hmon"). }
-      iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
+      iIntros (e_t' efs_t σ_t' eo) "Hstep". iMod ("Hr" with "Hstep") as "[-> [Hstay | Hstep]]"; iModIntro.
+      { iSplitR; auto. iLeft. iDestruct "Hstay" as "[$ [$ H1]]". rewrite /F_ind. iApply ("H1" with "Hmon"). }
+      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5 Hmon"; first by rewrite /rec'; iLeft; iFrame.
       iApply (big_sepL2_impl with "H6").
@@ -536,22 +542,22 @@ Section fix_lang.
         by eapply fill_no_forks.
       + iModIntro. iRight. iLeft.
         iDestruct "Step" as "($ & Step)".
-        iIntros (e_t' efs_t σ_t' Hprim_t).
-        iMod ("Step" with "[//]") as "[(-> & SI & Sim)|Step]".
+        iIntros (e_t' efs_t σ_t' eo_t Hprim_t).
+        iMod ("Step" with "[//]") as "[->[(-> & SI & Sim)|Step]]".
         * destruct (no_forks_inv_r _ _ _ _ _ Hstutter) as [(-> & ->)|(e_s'' & σ_s'' & Hsteps & Hstep)].
-          -- iModIntro. iLeft. rewrite -fill_comp list_insert_id //.
+          -- iModIntro. iSplitR; auto. iLeft. rewrite -fill_comp list_insert_id //.
              iFrame. iSplit; first done.
              rewrite sim_expr_eq greatest_def_unfold.
              iApply (least_def_mono with "[] Sim").
              clear; iModIntro. iIntros (Φ π e_t e_s) "Hrec". iRight.
              by rewrite sim_expr_eq.
-          -- iModIntro. iRight. rewrite -fill_comp.
+          -- iModIntro. iSplitR; auto. iRight. rewrite -fill_comp.
              iExists (fill K_s e_s''), (fill K_s e_s'), σ_s'', σ_s', []. rewrite app_nil_r.
              iSplit; first by iPureIntro; eapply fill_no_forks.
              iSplit; first by iPureIntro; eapply fill_prim_step, Hstep.
              by iFrame.
         * iDestruct "Step" as (e_s'' e_s''' σ_s'' σ_s''' efs_s Hforks) "(Hprim & SI & Hsim & Hforks)".
-          iModIntro. iRight. iExists e_s'', e_s''', σ_s'', σ_s''', efs_s.
+          iModIntro. iSplitR; auto. iRight. iExists e_s'', e_s''', σ_s'', σ_s''', efs_s.
           rewrite list_insert_insert_eq. iFrame.
           iSplit; first by iPureIntro; eauto using no_forks_trans, fill_no_forks.
           iApply (big_sepL2_impl with "Hforks"). clear.
@@ -564,12 +570,12 @@ Section fix_lang.
         clear. iIntros (v_t v_s) "HΩ". iRight. by iApply "Hsim".
     - iModIntro. iRight; iLeft. iDestruct "Hstep" as "[%Hred Hstep]".
       iSplitR. { iPureIntro. by apply fill_reducible. }
-      iIntros (e_t' efs σ_t') "%Hstep".
-      destruct (fill_reducible_prim_step _ _ _ _ _ _ _ None Hred Hstep) as (e_t'' & -> & Hstep').
+      iIntros (e_t' efs σ_t' eo_t) "%Hstep".
+      destruct (fill_reducible_prim_step _ _ _ _ _ _ _ eo_t Hred Hstep) as (e_t'' & -> & Hstep').
       iMod ("Hstep" with "[]") as "Hstep". { iPureIntro. apply Hstep'. }
-      iModIntro. iDestruct "Hstep" as "[(Hnf & Hstate & Hstutter) | Hstep]".
-      + iLeft. iFrame. by iApply "Hstutter".
-      + iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs') "(%Hnf & %Hstep'' & Hstate & Hrec & Hfrk)".
+      iModIntro. iDestruct "Hstep" as "[->[(Hnf & Hstate & Hstutter) | Hstep]]".
+      + iSplitR; auto. iLeft. iFrame. by iApply "Hstutter".
+      + iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs') "(%Hnf & %Hstep'' & Hstate & Hrec & Hfrk)".
         iExists (fill K_s e_s'), (fill K_s e_s''), σ_s', σ_s'', efs'.
         rewrite -fill_comp. iFrame.
         iSplitR. { iPureIntro. by apply fill_no_forks. }
@@ -619,7 +625,8 @@ Section fix_lang.
     (∀ P_t σ_t P_s σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
       ⌜reducible P_t e_t σ_t⌝ ∗
-      ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
+      ∀ e_t' σ_t' efs_t eo_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo_t⌝ ==∗
+      ⌜eo_t = None⌝ ∗
       ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜step_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
       state_interp P_t σ_t' P_s σ_s' (<[π := fill K_s e_s']> T_s) ∗ Φ e_t' e_s')%I.
 
@@ -652,15 +659,15 @@ Section fix_lang.
       { iPureIntro. rewrite list_lookup_insert_eq; [ | by apply: lookup_lt_Some]. split; [done|].
         apply: pool_safe_no_forks; [done..|]. by apply fill_no_forks. }
       iModIntro. iRight. iLeft. iFrame.
-      iIntros (e_t' efs_t σ_t' Hprim_t). iMod ("Hstep" with "[//]") as (e_s'' σ_s'' -> Hnfs) "[SI Hjoin]".
-      iModIntro. iRight. rewrite list_insert_insert_eq. iExists e_s', e_s'', σ_s', σ_s'', []; simpl.
+      iIntros (e_t' efs_t σ_t' eo_t Hprim_t). iMod ("Hstep" with "[//]") as (-> e_s'' σ_s'' -> Hnfs) "[SI Hjoin]".
+      iModIntro. iSplitR; auto. iRight. rewrite list_insert_insert_eq. iExists e_s', e_s'', σ_s', σ_s'', []; simpl.
       rewrite app_nil_r. iFrame.
       by iPureIntro.
     - iModIntro. iRight; iLeft. iDestruct "Hstep" as "[%Hred Hstep]".
       iSplitR; first done.
-      iIntros (e_t' efs σ_t') "%Hstep". iMod ("Hstep" with "[//]") as "[(Hnf & Hstate & Hstutter) | Hstep]".
-      + iModIntro. iLeft. iFrame. rewrite /Rec. by iApply "Hstutter".
-      + iModIntro. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs') "(%Hnf & %Hstep'' & Hstate & Hrec' & Hfrk)".
+      iIntros (e_t' efs σ_t' eo_t) "%Hstep". iMod ("Hstep" with "[//]") as "[-> [(Hnf & Hstate & Hstutter) | Hstep]]".
+      + iModIntro. iSplitR; auto. iLeft. iFrame. rewrite /Rec. by iApply "Hstutter".
+      + iModIntro. iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs') "(%Hnf & %Hstep'' & Hstate & Hrec' & Hfrk)".
         iExists e_s', e_s'', σ_s', σ_s'', efs'. iFrame.
         repeat (iSplit; first done).
         iSplitL "Hmon Hrec'".
@@ -744,15 +751,15 @@ Section fix_lang.
     iSplit.
     - iPureIntro. eapply base_prim_reducible. eexists _, _, _, _.
       by eapply call_base_step_intro.
-    - iIntros (e_t' efs σ_t' Hstep). iModIntro.
-      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs None) as Hext.
+    - iIntros (e_t' efs σ_t' eo_t Hstep). iModIntro.
+      pose proof (prim_step_call_inv P_t empty_ectx f v_t e_t' σ_t σ_t' efs eo_t) as Hext.
       assert (fill empty_ectx (of_call f v_t) = of_call f v_t) as Hfillemp. {
         rewrite fill_empty. done.
       }
       rewrite Hfillemp in Hext. clear Hfillemp. 
       pose proof (Hext Hstep) as [Hextsome | Hextnone].
       * destruct Hextsome as (fn_t' & Heq & -> & -> & ->&Hnone).
-        rewrite fill_empty in Hstep. iRight.
+        rewrite fill_empty in Hstep. subst. iSplitR; auto. iRight.
         iExists _, _, _, _, _. iSplit; last iSplit; last iSplitL "SI".
         + iPureIntro. eapply no_forks_and_extcall_refl.
         + iPureIntro. eapply base_prim_step, call_base_step_intro, Hsrc.
@@ -837,15 +844,15 @@ Section fix_lang.
       rewrite list_insert_insert_eq. iExists e_s'', σ_s''. iFrame. iPureIntro. by eapply no_forks_trans.
     - iDestruct "Hstep" as "(%&Hstep)". iRight; iLeft.
       iSplitR; first by iPureIntro.
-      iIntros (e_t' efs_t σ_t') "Hprim". iMod ("Hstep" with "Hprim") as "[Hstutter | Hred]"; iModIntro.
+      iIntros (e_t' efs_t σ_t' eo_t) "Hprim". iMod ("Hstep" with "Hprim") as "[-> [Hstutter | Hred]]"; iModIntro.
       + (* which path we want to take depends on the rtc we have *)
         eapply no_forks_inv_r in Hexec as [(-> & ->)|(e_s'' & σ_s'' & Hnfs & Hnf)].
-        { (* no step, just mirror the stuttering *) iLeft. by rewrite list_insert_id. }
+        { (* no step, just mirror the stuttering *) iSplitR; auto. iLeft. by rewrite list_insert_id. }
         (* we have actually taken a source step *)
-        iRight. iExists e_s'', e_s', σ_s'', σ_s', []. rewrite app_nil_r.
+        iSplitR; auto. iRight. iExists e_s'', e_s', σ_s'', σ_s', []. rewrite app_nil_r.
         iDestruct "Hstutter" as "(-> & SI & Hsim)"; simpl; iFrame.
         by iPureIntro.
-      + iRight. iDestruct "Hred" as (e_s'' e_s''' σ_s'' σ_s''' efs_s) "(%Hnfs & Hstep & Hstate & Hsim & Hfrks)".
+      + iSplitR; auto. iRight. iDestruct "Hred" as (e_s'' e_s''' σ_s'' σ_s''' efs_s) "(%Hnfs & Hstep & Hstate & Hsim & Hfrks)".
         rewrite list_insert_insert_eq length_insert.
         iExists e_s'', e_s''', σ_s'', σ_s''', efs_s. iFrame. iPureIntro.
         by eapply no_forks_trans.
@@ -860,17 +867,19 @@ Section fix_lang.
     (∀ P_t P_s σ_t σ_s T_s K_s, state_interp P_t σ_t P_s σ_s T_s ∗ ⌜T_s !! π = Some (fill K_s e_s)
         ∧ pool_safe P_s T_s σ_s⌝ ==∗
       ⌜reducible P_t e_t σ_t⌝ ∗
-      ∀ e_t' efs_t σ_t', ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
+      ∀ e_t' efs_t σ_t' eo_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo_t⌝ ==∗
+      ⌜eo_t = None⌝ ∗
       ∃ e_s' σ_s', ⌜efs_t = []⌝ ∗ ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
         state_interp P_t σ_t' P_s σ_s' (<[π:=fill K_s e_s']>T_s) ∗ e_t' ⪯{π} e_s' [{ Φ }]) -∗
     e_t ⪯{π} e_s [{ Φ }].
   Proof.
     iIntros "Hsim". rewrite sim_expr_unfold. iIntros (??????) "[Hstate [% %]]".
     iMod ("Hsim" with "[$Hstate ]") as "[Hred Hsim]"; first done. iModIntro. iRight; iLeft.
-    iFrame. iIntros (e_t' efs_t σ_t') "Hstep". iMod ("Hsim" with "Hstep") as (e_s' σ_s') "(-> & %Hs & ? & ?)".
+    iFrame. iIntros (e_t' efs_t σ_t' eo_t) "Hstep". iMod ("Hsim" with "Hstep") as "[-> Hexists]".
+    iDestruct "Hexists" as (e_s' σ_s') "(-> & %Hs & ? & ?)".
     apply no_forks_inv_r in Hs as [ [-> ->] | (e_s'' & σ_s'' & Hstep & Hsteps)].
-    - iLeft. rewrite list_insert_id //. by iFrame.
-    - iRight; iExists e_s'', e_s', σ_s'', σ_s', []. rewrite app_nil_r. iModIntro; simpl; iFrame.
+    - iSplitR; auto. iLeft. rewrite list_insert_id //. by iFrame.
+    - iSplitR; auto. iRight; iExists e_s'', e_s', σ_s'', σ_s', []. rewrite app_nil_r. iModIntro; simpl; iFrame.
       by iPureIntro.
   Qed.
 
@@ -1066,8 +1075,8 @@ Section fix_lang.
   (** ** same thing for target *)
   Definition target_red_rec (Ψ : expr Λ → PROP) (rec : exprO → PROP) e_t :=
     (∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
-        ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ rec e_t')
+      (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t eo_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo_t⌝ ==∗
+        ⌜eo_t = None⌝ ∗ ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ rec e_t')
       ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_t))%I.
 
   Lemma target_red_mon Ψ l1 l2 :
@@ -1076,7 +1085,7 @@ Section fix_lang.
     iIntros "Hmon" (e) "Hl1". rewrite /source_red_rec.
     iIntros (?????) "Hstate". iMod ("Hl1" with "Hstate") as "[[Hred Hstep] | Hstuck]".
     - iModIntro. iLeft. iFrame.
-      iIntros (e_t' σ_t' efs_t) "Hprim". iMod ("Hstep" with "Hprim") as "(Hnfs & Hstate & Hprim)".
+      iIntros (e_t' σ_t' efs_t eo_t) "Hprim". iMod ("Hstep" with "Hprim") as "(Heot & Hnfs & Hstate & Hprim)".
       iModIntro. iFrame. by iApply "Hmon".
     - iModIntro; iRight. iFrame.
   Qed.
@@ -1110,8 +1119,8 @@ Section fix_lang.
   Lemma target_red_unfold e_t Ψ :
     target_red e_t Ψ ⊣⊢
       ∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-        (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
-          ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)
+        (⌜reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t eo_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo_t⌝ ==∗
+          ⌜eo_t = None⌝ ∗ ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)
         ∨ (state_interp P_t σ_t P_s σ_s T_s ∗ Ψ e_t).
   Proof. rewrite target_red_eq; simpl. by rewrite target_red_def_unfold. Qed.
 
@@ -1133,8 +1142,8 @@ Section fix_lang.
 
   Lemma target_red_step Ψ e_t :
     (∀ P_t σ_t P_s σ_s T_s, state_interp P_t σ_t P_s σ_s T_s ==∗
-      (⌜ reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t None⌝ ==∗
-        ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)) -∗
+      (⌜ reducible P_t e_t σ_t⌝ ∗ ∀ e_t' σ_t' efs_t eo_t, ⌜prim_step P_t e_t σ_t e_t' σ_t' efs_t eo_t⌝ ==∗
+        ⌜eo_t = None⌝ ∗ ⌜efs_t = []⌝ ∗ state_interp P_t σ_t' P_s σ_s T_s ∗ target_red e_t' Ψ)) -∗
     target_red e_t Ψ .
   Proof.
     iIntros "Hstep". rewrite target_red_unfold.
@@ -1150,9 +1159,9 @@ Section fix_lang.
     iModIntro. clear e_t. iIntros (e_t) "Htarget".
     rewrite sim_expr_unfold. iIntros (??????) "[Hstate Hnreach]".
     iMod ("Htarget" with "Hstate") as "[[Hred Hstep] | (Hstate & Hsim)]".
-    - iModIntro. iRight; iLeft. iFrame. iIntros (e_t' efs_t σ_t') "Hprim".
-      (* stuttering step *) iLeft.
-      iMod ("Hstep" with "Hprim") as "Hstep". iModIntro; iFrame.
+    - iModIntro. iRight; iLeft. iFrame. iIntros (e_t' efs_t σ_t' eo_t) "Hprim".
+      (* stuttering step *) 
+      iMod ("Hstep" with "Hprim") as "(Heo & Hstep)". iModIntro; iFrame. 
     - rewrite {1}sim_expr_unfold. by iMod ("Hsim" with "[$Hstate $Hnreach]").
   Qed.
 
@@ -1168,7 +1177,7 @@ Section fix_lang.
     - rewrite target_red_def_unfold.
       iMod ("Hred" with "Hstate") as "[Hstep | Hred]"; iModIntro; eauto.
     - iModIntro. iLeft. iSplitR; first by eauto using fill_reducible.
-      iIntros (e_t' σ_t' efs_t) "%Hprim".
+      iIntros (e_t' σ_t' efs_t eo_t) "%Hprim".
       eapply fill_reducible_prim_step in Hprim as (e_t'' & -> & H); last done.
       by iMod ("Hstep" with "[% //]").
   Qed.
@@ -1182,8 +1191,8 @@ Section fix_lang.
     iModIntro. clear e_t. iIntros (e_t) "IH Hw".
     rewrite target_red_unfold. iIntros (?????) "Hstate".
     iMod ("IH" with "Hstate") as "[[%Hred IH] | [Hstate Hphi]]"; iModIntro.
-    - iLeft; iSplitR; first done. iIntros (???) "Hprim".
-      iMod ("IH" with "Hprim") as "(? & ? & IH)"; iModIntro; iFrame. by iApply "IH".
+    - iLeft; iSplitR; first done. iIntros (????) "Hprim".
+      iMod ("IH" with "Hprim") as "(? & ? & ? & IH)"; iModIntro; iFrame. by iApply "IH".
     - iRight. iFrame. by iApply "Hw".
   Qed.
 
