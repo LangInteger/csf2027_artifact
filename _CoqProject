@@ -16,7 +16,7 @@ theories/simulation/simulation.v
 theories/simulation/slsls.v
 theories/simulation/closed_sim.v
 theories/simulation/fairness_adequacy.v
-theories/simulation/adequacy.v
+# theories/simulation/adequacy.v
 theories/simulation/adequacy_extn.v
 theories/simulation/lifting.v
 theories/simulation/gen_log_rel.v

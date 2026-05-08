@@ -53,6 +53,13 @@ Section language_mixin.
     (** mixin_val_base_step is not an iff because the backward direction is trivial *)
     mixin_val_base_step p v σ1 e2 σ2 efs ext_event:
       base_step p (of_class (ExprVal v)) σ1 e2 σ2 efs ext_event → False;
+    (* mixin_call_base_step p f v σ1 e2 σ2 efs ext_event :
+      base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ext_event ↔
+      (∃ (fn : func),
+        p !! f = Some fn 
+          → (e2 = apply_func fn v ∧ σ2 = σ1 ∧ efs = [] ∧ ext_event = None)) /\
+      (p !! f = None 
+        → ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = [] ∧ ext_event = Some (ExtEvent f v v')); *)
     mixin_call_base_step p f v σ1 e2 σ2 efs ext_event :
       base_step p (of_class (ExprCall f v)) σ1 e2 σ2 efs ext_event ↔
       (∃ (fn : func),

@@ -322,49 +322,66 @@ Section delay_based_fairness.
 
   Inductive fair_pool_step (p: prog Λ):
     list (expr Λ) → gmap nat nat → state Λ → nat →
-    list (expr Λ) → gmap nat nat → state Λ → Prop :=
+    list (expr Λ) → gmap nat nat → state Λ → option ext_event → Prop :=
     take_fair_step i T T' σ σ' D D' eo :
       pool_step p T σ i T' σ' eo →
       step_decr i D D' →
-      fair_pool_step p T D σ i T' D' σ'.
+      fair_pool_step p T D σ i T' D' σ' eo.
 
   Inductive fair_pool_steps (p: prog Λ):
     list (expr Λ) → gmap nat nat → state Λ → list nat →
-    list (expr Λ) → gmap nat nat → state Λ → Prop :=
+    list (expr Λ) → gmap nat nat → state Λ → trace → Prop :=
     | fair_pool_no_steps T σ (D: gmap nat nat) :
-      delays_for T D → fair_pool_steps p T D σ [] T D σ
-    | fair_pool_do_steps T T' T'' (D D' D'': gmap nat nat) (σ σ' σ'': state Λ) i I:
+      delays_for T D → fair_pool_steps p T D σ [] T D σ []
+    | fair_pool_do_steps T T' T'' (D D' D'': gmap nat nat) (σ σ' σ'': state Λ) i I eo t:
       delays_for T D →
-      fair_pool_step p T D σ i T' D' σ' →
-      fair_pool_steps p T' D' σ' I T'' D'' σ'' →
-      fair_pool_steps p T D σ (i :: I) T'' D'' σ''.
+      fair_pool_step p T D σ i T' D' σ' eo →
+      fair_pool_steps p T' D' σ' I T'' D'' σ'' t →
+      fair_pool_steps p T D σ (i :: I) T'' D'' σ'' (match eo with None => t | Some e => e :: t end).
+
+  Lemma fair_pool_steps_none p T D σ i T' D' σ' I T'' D'' σ'' t :
+    delays_for T D →
+    fair_pool_step p T D σ i T' D' σ' None →
+    fair_pool_steps p T' D' σ' I T'' D'' σ'' t →
+    fair_pool_steps p T D σ (i :: I) T'' D'' σ'' t.
+  Proof.
+    intros. eapply fair_pool_do_steps with (eo := None); eauto.
+  Qed.
+
+  Lemma fair_pool_steps_some p T D σ i T' D' σ' I T'' D'' σ'' t (e: ext_event) :
+    delays_for T D →
+    fair_pool_step p T D σ i T' D' σ' (Some e) →
+    fair_pool_steps p T' D' σ' I T'' D'' σ'' t →
+    fair_pool_steps p T D σ (i :: I) T'' D'' σ'' (e :: t).
+  Proof.
+    intros. eapply fair_pool_do_steps with (eo := Some e); eauto.
+  Qed.
 
   CoInductive fair_div_delay p T D σ : Prop :=
-  | fair_div_delay_step i T' D' σ':
-    fair_pool_step p T D σ i T' D' σ' →
+  | fair_div_delay_step i T' D' σ' eo: 
+    fair_pool_step p T D σ i T' D' σ' eo →
     delays_for T D →
     fair_div_delay p T' D' σ' →
     fair_div_delay p T D σ.
 
-  CoInductive fair_div_delay_tc p T D σ : Prop :=
-  | fair_div_delay_tc_step I T' σ' D':
+CoInductive fair_div_delay_tc p T D σ : Prop :=
+  | fair_div_delay_tc_step I T' σ' D' t: 
     I ≠ [] →
-    fair_pool_steps p T D σ I T' D' σ' →
+    fair_pool_steps p T D σ I T' D' σ' t →
     fair_div_delay_tc p T' D' σ' →
     fair_div_delay_tc p T D σ.
 
   (* fair pool step lemmas *)
-  Lemma fair_pool_step_iff p T D σ i T' D' σ':
-    fair_pool_step p T D σ i T' D' σ' ↔
-      (∃ eo, pool_step p T σ i T' σ' eo) ∧ step_decr i D D'.
+  Lemma fair_pool_step_iff p T D σ i T' D' σ' eo:
+    fair_pool_step p T D σ i T' D' σ' eo ↔
+      (pool_step p T σ i T' σ' eo) ∧ step_decr i D D'.
   Proof.
     split; destruct 1; eauto 10 using take_fair_step.
-    destruct H as [eo Hstep]. eapply take_fair_step; eauto.
   Qed.
 
-  Lemma fair_pool_step_inv p T σ D i T' σ' D':
-    fair_pool_step p T D σ i T' D' σ' →
-      ∃ e e' efs eo, prim_step p e σ e' σ' efs eo ∧
+  Lemma fair_pool_step_inv p T σ D i T' σ' D' eo:
+    fair_pool_step p T D σ i T' D' σ' eo →
+      ∃ e e' efs, prim_step p e σ e' σ' efs eo ∧
       T !! i = Some e ∧
       T' = <[i := e']> T ++ efs ∧
       step_decr i D D'.
@@ -374,21 +391,27 @@ Section delay_based_fairness.
     eauto 10.
   Qed.
 
-  Lemma fair_pool_steps_concat p T D σ I T' D' σ' J T''' D''' σ''':
-    fair_pool_steps p T D σ I T' D' σ' → fair_pool_steps p T' D' σ' J T''' D''' σ''' →  fair_pool_steps p T D σ (I ++ J) T''' D''' σ'''.
+  Lemma fair_pool_steps_concat p T D σ I T' D' σ' J T''' D''' σ''' t1 t2:
+    fair_pool_steps p T D σ I T' D' σ' t1 → fair_pool_steps p T' D' σ' J T''' D''' σ''' t2 →  fair_pool_steps p T D σ (I ++ J) T''' D''' σ''' (t1 ++ t2).
   Proof.
-    induction 1 as [T σ|T T' T'' D D' D'' σ σ' σ'' i I Hdel Hstep Hsteps IH]; simpl; eauto.
-    intros Hsteps'%IH. econstructor; eauto.
+    induction 1 as [T σ D Hdel|T T' T'' D D' D'' σ σ' σ'' i I eo t Hdel Hstep Hsteps IH]; simpl.
+    - intros. auto.
+    - intros Hsteps_J.
+      specialize (IH Hsteps_J).
+      destruct eo as [e|].
+      + rewrite -app_comm_cons.
+        eapply fair_pool_steps_some; eauto.
+      + eapply fair_pool_steps_none; eauto.
   Qed.
 
-  Lemma fair_pool_steps_delays_for_start p T D σ I T' D' σ':
-    fair_pool_steps p T D σ I T' D' σ' → delays_for T D.
+  Lemma fair_pool_steps_delays_for_start p T D σ I T' D' σ' t:
+    fair_pool_steps p T D σ I T' D' σ' t → delays_for T D.
   Proof.
     destruct 1; done.
   Qed.
 
-  Lemma fair_pool_steps_delays_for_end p T D σ I T' D' σ':
-    fair_pool_steps p T D σ I T' D' σ' → delays_for T' D'.
+  Lemma fair_pool_steps_delays_for_end p T D σ I T' D' σ' t:
+    fair_pool_steps p T D σ I T' D' σ' t → delays_for T' D'.
   Proof.
     induction 1; eauto.
   Qed.
@@ -400,8 +423,8 @@ Section delay_based_fairness.
      fair_div_delay p T D σ → delays_for T D.
   Proof. by destruct 1. Qed.
 
-  Lemma fair_div_delay_tc_insert_steps p T D σ I T' D' σ':
-    fair_pool_steps p T D σ I T' D' σ' → fair_div_delay_tc p T' D' σ' → fair_div_delay_tc p T D σ.
+  Lemma fair_div_delay_tc_insert_steps p T D σ I T' D' σ' t:
+    fair_pool_steps p T D σ I T' D' σ' t → fair_div_delay_tc p T' D' σ' → fair_div_delay_tc p T D σ.
   Proof.
     intros Hsteps; destruct 1 as [J T''' D''' Hne Hsteps'' Hdiv''].
     econstructor; [|by eapply fair_pool_steps_concat|done].
@@ -412,7 +435,7 @@ Section delay_based_fairness.
     fair_div_delay_tc p T D σ → fair_div_delay p T D σ.
   Proof.
     revert T D σ; cofix IH; intros T D σ.
-    destruct 1 as [I T' D' σ' Hne Hsteps Hdiv].
+    destruct 1 as [I T' D' σ' t Hne Hsteps Hdiv].
     destruct Hsteps as [|T T' T'' D D' D'' σ σ' σ'' i I Hdel Hstep Hsteps]; first naive_solver.
     econstructor; eauto. eapply IH, fair_div_delay_tc_insert_steps, Hdiv. done.
   Qed.
@@ -421,12 +444,10 @@ Section delay_based_fairness.
     fair_div_delay p T D σ → fair_div_delay_tc p T D σ.
   Proof.
     revert T D σ; cofix IH; intros T D σ.
-    destruct 1 as [i T' D' σ' Hne Hsteps Hdiv].
+    destruct 1 as [i T' D' σ' eo Hne Hsteps Hdiv].
     eapply (fair_div_delay_tc_step p T D σ [i]); eauto.
     econstructor; eauto. constructor; eapply fair_div_delays_for, Hdiv.
   Qed.
-
-
 
   (* we prove that every fair_div_delay implies fair_div_coind *)
   Lemma fair_div_delay_active_threads_steps p T D σ:
@@ -439,28 +460,58 @@ Section delay_based_fairness.
     - assert (delays_for T D) as Hdel by by destruct Hfair.
       assert (is_Some (D !! i)) as [d HD] by eapply Hdel, Hsub, Hi.
       revert T D σ Hsub Hfair Hdel HD. induction (lt_wf d) as [d _ IHd].
-      intros T D σ Hsub Hfair Hdel HD. destruct Hfair as [j T' D' σ' Hstep _ Hfair].
+      intros T D σ Hsub Hfair Hdel HD. destruct Hfair as [j T' D' σ' eo Hstep _ Hfair].
       eapply fair_pool_step_iff in Hstep as [Hpool Hdecr].
       destruct (decide (j ∈ O)).
       + edestruct (IHO (O ∖ {[j]})) as (T'' & D'' & σ'' & I & t & HI & Hfair' & Hsteps).
         * by set_solver.
-        * destruct Hpool as [eo Hpool]. etrans; last by eapply active_threads_step. set_solver.
+        * etrans; last by eapply active_threads_step. set_solver.
         * apply Hfair.
-        * destruct Hpool as [eo Hpool].
-          exists T'', D'', σ'', (j :: I), (match eo with None => t | Some ev => ev :: t end); split.
-         { intros k Hk; destruct (decide (k = j)); set_solver. }
-          split; first done.
-          econstructor; eauto.
+        * exists T'', D'', σ'', (j :: I). destruct eo as [ev|].
+          { 
+            exists (ev :: t). split.
+            {
+              rewrite list_to_set_cons. intros k Hk.
+              apply elem_of_union.
+              destruct (decide (k = j)) as [-> | Hneq].
+              - left. apply elem_of_singleton. done.
+              - right.
+                apply HI.
+                apply elem_of_difference. split; first done.
+                apply not_elem_of_singleton. exact Hneq.
+            }
+            {
+              split; first done.
+              eapply pool_steps_step_some; eauto.
+            }
+          }
+          {
+            exists t. split.
+            {
+              apply elem_of_subseteq. 
+              intros k Hk.
+              rewrite list_to_set_cons.
+              apply elem_of_union.
+              destruct (decide (k = j)) as [-> | Hneq].
+              - left. apply elem_of_singleton. reflexivity.
+              - right. apply HI. apply elem_of_difference. split; auto.
+                apply not_elem_of_singleton.
+                exact Hneq.
+            }
+            {
+              split; first done.
+              eapply pool_steps_step_none; eauto.
+            }          
+          }         
       + assert (j ≠ i) by set_solver.
         edestruct Hdecr as (d' & Heq & HD'); eauto.
         subst d. edestruct (IHd d') as (T'' & D'' & σ'' & I & t & HI & Hfair' & Hsteps).
         * lia.
-        * destruct Hpool as [eo Hpool]. etrans; last by eapply active_threads_step. set_solver.
+        * etrans; last by eapply active_threads_step. set_solver.
         * eauto.
         * by eapply fair_div_delays_for.
         * done.
-        * destruct Hpool as [eo Hpool].
-          exists T'', D'', σ'', (j :: I), (match eo with None => t | Some ev => ev :: t end); split.
+        * exists T'', D'', σ'', (j :: I), (match eo with None => t | Some ev => ev :: t end); split.
           { intros k Hk; destruct (decide (k = j)); set_solver. }
           split; first done.
           econstructor; eauto.
@@ -469,7 +520,7 @@ Section delay_based_fairness.
   Lemma fair_div_delay_has_active p T D σ:
     fair_div_delay p T D σ → ∅ ⊂ active_threads T.
   Proof.
-    destruct 1 as [j T' D' σ' Hfair Hdel ?].
+    destruct 1 as [j T' D' σ' eo Hfair Hdel ?].
     enough (j ∈ active_threads T) by set_solver.
     eapply fair_pool_step_inv in Hfair as (e & e' & T_f & Step & Hlook & Hinsert & Hdecr).
     eapply active_threads_spec. exists e.
@@ -498,10 +549,10 @@ Section delay_based_fairness.
   Notation trace_delays T I D := (active_only T (delays_for_trace I D)).
 
   Lemma pool_step_to_fair_pool_step p T σ i T' σ' D eo :
-    pool_step p T σ i T' σ' eo → fair_pool_step p T (<[i:=0]> (S <$> D)) σ i T' D σ'.
+    pool_step p T σ i T' σ' eo → fair_pool_step p T (<[i:=0]> (S <$> D)) σ i T' D σ' eo.
   Proof.
     intros Hstep; eapply fair_pool_step_iff.
-    split. {exists eo. assumption. }
+    split; auto.
     intros j n Hne. rewrite lookup_insert_ne // lookup_fmap.
     destruct (D !! j); simpl; naive_solver.
   Qed.
@@ -560,7 +611,7 @@ Section delay_based_fairness.
   Lemma pool_steps_to_fair_pool_steps p T σ I T' σ' D eo :
     pool_steps p T σ I T' σ' eo →
     delays_for T' D →
-    fair_pool_steps p T (delays_for_trace I D) σ I T' D σ'.
+    fair_pool_steps p T (delays_for_trace I D) σ I T' D σ' eo.
   Proof.
     induction 1 as [T|T T' T'' σ σ' σ'' i I Hstep Hsteps IH]; simpl.
     - by constructor.
@@ -568,9 +619,9 @@ Section delay_based_fairness.
       pool_step_to_fair_pool_step, pool_step_delays_for_update, pool_steps_delays_for_update.
   Qed.
 
-  Lemma fair_pool_active_only p T D σ i T' D' σ':
-    fair_pool_step p T D σ i T' D' σ' →
-    fair_pool_step p T (active_only T D) σ i T' (active_only T' D') σ'.
+  Lemma fair_pool_active_only p T D σ i T' D' σ' eo :
+    fair_pool_step p T D σ i T' D' σ' eo →
+    fair_pool_step p T (active_only T D) σ i T' (active_only T' D') σ' eo.
   Proof.
     destruct 1 as [i T T' D D' σ σ' eo Hstep Hdecr].
     econstructor; first done.
@@ -582,9 +633,9 @@ Section delay_based_fairness.
     set_solver.
   Qed.
 
-  Lemma fair_pool_steps_active_only p T D σ I T' D' σ':
-    fair_pool_steps p T D σ I T' D' σ' →
-    fair_pool_steps p T (active_only T D) σ I T' (active_only T' D') σ'.
+  Lemma fair_pool_steps_active_only p T D σ I T' D' σ' eo :
+    fair_pool_steps p T D σ I T' D' σ' eo →
+    fair_pool_steps p T (active_only T D) σ I T' (active_only T' D') σ' eo.
   Proof.
     induction 1 as [T|T T' T'' D D' D'' σ σ' σ'' i I Hstep Hsteps IH]; simpl.
     - constructor; by eapply delays_for_active_only.
@@ -619,19 +670,21 @@ Section delay_based_fairness.
   Qed.
 
   Lemma fair_div_coind_unfold p T σ (Div: fair_div_coind p T σ):
-    ∃ T' σ' (Div': fair_div_coind p T' σ') I,
+    ∃ T' σ' (Div': fair_div_coind p T' σ') I t, 
       I ≠ [] ∧
-      fair_pool_steps p T (fair_div_coind_delays Div) σ I T' (fair_div_coind_delays Div') σ'.
+      fair_pool_steps p T (fair_div_coind_delays Div) σ I T' (fair_div_coind_delays Div') σ' t.
   Proof.
     rewrite /fair_div_coind_delays.
+    (* 这里 destruct 会得到一个 t *)
     destruct (fair_div_coind_trace_strong Div) as (I & T' & σ' & t & Hsub & Hsteps & Div'); simpl.
-    exists T', σ', Div', I. split.
+    exists T', σ', Div', I, t. split.
     - intros ->; set_solver.
-    - remember (delays_for_trace (proj1_sig (fair_div_coind_trace_strong Div')) ∅) as D'.
-      rewrite (delays_for_trace_oblivious _ _ ∅ D'); last apply Hsub.
+    - (* 处理 D' 与 fair_div_coind_delays Div' 的统一 *)
+      remember (delays_for_trace (proj1_sig (fair_div_coind_trace_strong Div')) ∅) as D_next.
+      rewrite (delays_for_trace_oblivious _ _ ∅ D_next); last apply Hsub.
+      (* 这里的 pool_steps_to_fair_pool_steps 也需要支持 trace t *)
       eapply fair_pool_steps_active_only, pool_steps_to_fair_pool_steps; first done.
-      (* TODO: this part of the proof is odd, there should be better factoring *)
-      subst D'.
+      subst D_next.
       destruct (fair_div_coind_trace_strong Div') as (I' & T'' & σ'' & t' & Hsub' & Hsteps' & Div''); simpl.
       eapply delays_for_delays_for_trace; eauto. apply Hsub'.
   Qed.
@@ -641,21 +694,20 @@ Section delay_based_fairness.
   Proof.
     intros Div. exists (fair_div_coind_delays Div).
     revert T σ Div; cofix IH; intros T σ Div.
-    destruct (fair_div_coind_unfold p T σ Div) as (T' & σ' & Div' & I & Hne & Hsteps).
+    destruct (fair_div_coind_unfold p T σ Div) as (T' & σ' & Div' & I & t & Hne & Hsteps).
     destruct I as [|i I]; first naive_solver.
     inversion Hsteps as [|? T_mid ?? D_mid ?? σ_mid ? ? ? Hdel Hstep Hsteps']; subst.
     econstructor; eauto.
   Qed.
 
-
   (* we prove that the existence of a fair delay-based execution
     implies the conventional notion of fairness. *)
-
   Lemma fair_div_delay_step_inv p T D σ:
     fair_div_delay p T D σ →
     ∃ i T' D' σ' eo, pool_step p T σ i T' σ' eo ∧ step_decr i D D' ∧ delays_for T D ∧ fair_div_delay p T' D' σ'.
   Proof.
-    destruct 1 as [i T' D' σ' Hstep Hdel Hfair]; eapply fair_pool_step_iff in Hstep as [[eo Hstep] Hdecr]; eauto 10.
+    destruct 1 as [i T' D' σ' eo' Hstep Hdel Hfair].
+    eapply fair_pool_step_iff in Hstep as [Hstep Hdecr]; eauto 10.
   Qed.
 
   Lemma fair_div_delay_step_inv_strong {p T D σ} (Fair: fair_div_delay p T D σ):

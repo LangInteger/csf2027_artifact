@@ -14,9 +14,9 @@ from external function calls *)
 Class simulirisGS (PROP : bi) (Λ : language) := SimulirisGS {
   (* state interpretation *)
   state_interp : prog Λ → state Λ → prog Λ → state Λ → list (expr Λ) → PROP;
-  state_interp_pure_prim_step P_t σ_t P_s σ_s e_s T π e_s':
+  state_interp_pure_prim_step P_t σ_t P_s σ_s e_s T π e_s' eo :
     T !! π = Some e_s →
-    (∀ σ_s, prim_step P_s e_s σ_s e_s' σ_s [] None) →
+    (∀ σ_s, prim_step P_s e_s σ_s e_s' σ_s [] eo) →
     state_interp P_t σ_t P_s σ_s T -∗
     state_interp P_t σ_t P_s σ_s (<[π:=e_s']>T);
   (* external function call relation *)
