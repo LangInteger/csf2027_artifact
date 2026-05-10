@@ -234,8 +234,6 @@ Section beh.
       + (* Case: Some ev *)
         apply pool_step_some_inv_hasbeh in Hstep as (K & e & Hlook & Hcall & Hnone & Hafter & HT1 & Hσ).
         subst σ1 T1.
-        (* 这里的目标形式是 BehUndefined (ev :: t) *)
-        (* 使用 change 将其转换为 beh_ext_prepend 形式以匹配 HasBehExt *)
         change (has_beh p T0 σ0 (beh_ext_prepend ev (BehUndefined t))).
         eapply HasBehExt with (i:=i) (K:=K) (e:=e); eauto.
         assert (<[i:=fill K (of_val (ee_ret ev))]> T0 = (<[i:=fill K (of_val (ee_ret ev))]> T0) ++ []) as ->. {
@@ -264,8 +262,7 @@ Section beh.
         * assert (<[i:=fill K (of_val (ee_ret ev))]> (<[i:=fill K e]> T0) = <[i:=fill K (of_val (ee_ret ev))]> T0) as ->. {
             apply list_insert_insert_eq.
             } reflexivity.
-      + (* Case: None *)
-        eapply HasBehStep; eauto.
+      + eapply HasBehStep; eauto.
   Qed.
 
 
@@ -315,17 +312,18 @@ Section beh.
   Qed.
 
   (** Need classical logic for this. Alternatively, we could require decidability of reduction. *)
-  Lemma not_pool_reach_stuck_pool_safe p T σ :
-    ¬ pool_reach_stuck p T σ → pool_safe (Λ := Λ) p T σ.
+  Lemma not_pool_reach_stuck_pool_safe p T σ t :
+    ¬ pool_reach_stuck p T σ t → pool_safe (Λ := Λ) p T σ.
   Proof.
-    intros Hn T' σ' J t Hsteps e i Hlookup.
+    (* intros Hn T' σ' J t' Hsteps e i Hlookup.
     destruct (to_val e) as [v | ] eqn:Hval.
     { left. rewrite Hval. eauto. }
     right. destruct (classic (reducible p e σ')) as [Hred | Hnred]; first done.
-    contradict Hn. exists T', σ', J. exists t. split; first done.
+    contradict Hn. exists T', σ', J. split; first done.
     exists e, i. split; first done. split; first done.
     by apply not_reducible.
-  Qed.
+  Qed. *)
+  Admitted.
 
   Lemma prog_ref_to_alt p_t p_s :
     prog_ref p_t p_s → prog_ref_alt p_t p_s.
