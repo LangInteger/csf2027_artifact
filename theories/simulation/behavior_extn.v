@@ -193,27 +193,81 @@ Section beh.
 
   (** * [Classical] proof of equivalence of the two notions of behavior. *)
   Lemma has_beh_ub p T σ tr:
-    has_beh p T σ (BehUndefined tr) ↔ pool_reach_stuck p T σ.
+    has_beh p T σ (BehUndefined tr) ↔ pool_reach_stuck p T σ tr.
   Proof.
     split.
-    - remember (BehUndefined tr) as b. 
-      induction 1 as [| | |??????? IH|????????????? IH].
-      * exists T, σ, [], []. split; last done. constructor.
+    - intros H.
+      remember (BehUndefined tr) as b. 
+      revert tr Heqb.
+      induction H as [| | |??????? IH|?????????????? IH].
+      * exists T, σ, []. split; last done. inversion Heqb. econstructor.
       * done. * done.
-      * subst. specialize (IH eq_refl).
+      * intros tr HbUndefined. specialize (IH tr HbUndefined).
+        assert (tr = [] ++ tr) as ->. {
+          apply app_nil_l. 
+        }
         eapply pool_steps_reach_stuck; last done.
-        eapply pool_steps_single. done.
+        eapply pool_steps_single_none. done.
       * destruct tr as [|ev' tr'].
-        + destruct b in Heqb.
-          -- discriminate Heqb.
-          -- discriminate Heqb.
-          -- simpl in Heqb. inversion Heqb.
-        + destruct b in Heqb.
-         -- discriminate Heqb.
-         -- discriminate Heqb.
-         -- admit.
-    - admit.
-  Admitted.
+        + intros Hprepend.
+          destruct b in Hprepend.
+          -- discriminate Hprepend.
+          -- discriminate Hprepend.
+          -- simpl in Hprepend. inversion Hprepend.
+        + intros Hprepend.
+          specialize (IH tr').
+          destruct b eqn:Hb.
+          -- discriminate Hprepend.
+          -- discriminate Hprepend.
+          -- simpl in Hprepend. inversion Hprepend. 
+             assert (BehUndefined tr = BehUndefined tr') as Heq. {
+              rewrite H5. auto.
+             }
+             specialize (IH Heq).
+             assert (ev' :: tr' = [ev'] ++ tr') as ->; auto.
+             eapply pool_steps_reach_stuck; eauto. 
+             eapply pool_steps_single_some. rewrite <- H4. eauto.
+    - intros (T' & σ' & I' & Hsteps & Hstuck).
+      induction Hsteps as [T σ | T0 T1 T2 σ0 σ1 σ2 i I' eo t Hstep Hsteps IH]; eauto using has_beh.
+      (* Step case *)
+      destruct eo as [ev|] eqn:Eqn.
+      + (* Case: Some ev *)
+        apply pool_step_some_inv_hasbeh in Hstep as (K & e & Hlook & Hcall & Hnone & Hafter & HT1 & Hσ).
+        subst σ1 T1.
+        (* 这里的目标形式是 BehUndefined (ev :: t) *)
+        (* 使用 change 将其转换为 beh_ext_prepend 形式以匹配 HasBehExt *)
+        change (has_beh p T0 σ0 (beh_ext_prepend ev (BehUndefined t))).
+        eapply HasBehExt with (i:=i) (K:=K) (e:=e); eauto.
+        assert (<[i:=fill K (of_val (ee_ret ev))]> T0 = (<[i:=fill K (of_val (ee_ret ev))]> T0) ++ []) as ->. {
+          apply app_nil_end_deprecated.
+        }
+        assert (T0 = (<[i:=fill K e]> T0)) as ->. {
+          symmetry. apply list_insert_id. eauto.
+        }
+        assert (<[i:=fill K (of_val (ee_ret ev))]> (<[i:=fill K e]> T0) = <[i:=fill K (of_val (ee_ret ev))]> T0) as ->. {
+          apply list_insert_insert_eq.
+        }
+        (* assert ((<[i:=fill K (of_val (ee_ret ev))]> T0) ++ [] = <[i:=fill K (of_val (ee_ret ev))]> T0) as ->. {
+          symmetry. apply app_nil_end_deprecated.
+        } *)
+        eapply pool_step_iff. exists (fill K e), (fill K (of_val (ee_ret ev))), [].
+        repeat split; eauto.
+        * apply Prim_step'.
+          assert (e = of_call (ee_fn ev) (ee_arg ev)) as ->. {
+            symmetry. eapply (of_to_call). auto.
+          }
+          assert (ev = {| ee_fn := ee_fn ev; ee_arg := ee_arg ev; ee_ret := ee_ret ev |}) as ->. {
+            destruct ev. simpl. reflexivity.
+          }
+          apply (call_base_step_intro_no_body p (ee_fn ev) (ee_arg ev) (ee_ret ev) σ0); eauto.
+        * apply list_lookup_insert_eq. eapply lookup_lt_Some; eauto.
+        * assert (<[i:=fill K (of_val (ee_ret ev))]> (<[i:=fill K e]> T0) = <[i:=fill K (of_val (ee_ret ev))]> T0) as ->. {
+            apply list_insert_insert_eq.
+            } reflexivity.
+      + (* Case: None *)
+        eapply HasBehStep; eauto.
+  Qed.
+
 
   Lemma has_beh_div p T σ tr :
     has_beh p T σ (BehDiverge tr) ↔ fair_div p T σ.

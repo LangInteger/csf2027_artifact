@@ -214,7 +214,7 @@ Section meta_level_simulation.
       rewrite Heq1 to_of_val. naive_solver.
     + iDestruct "Step" as "[[%Hred _] | HCall]".
       { iModIntro. iPureIntro. by right. }
-      { admit. }
+      { }
   Admitted.
 
   Lemma msim_sim_pool T_t σ_t T_s σ_s V:

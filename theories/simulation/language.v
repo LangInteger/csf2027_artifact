@@ -716,6 +716,30 @@ Section language.
       destruct eo0, eo; simpl in H7; try congruence; subst.
   Qed.
 
+  Lemma pool_steps_single_none p T σ i T' σ':
+    pool_step p T σ i T' σ' None ↔
+    pool_steps p T σ [i] T' σ' [].
+  Proof.
+    split.
+    - intros Hstep.
+      eapply pool_steps_step_none; eauto. constructor.
+    - inversion 1 as [|?????????? Hsteps]. 
+      inversion H0. subst.
+      destruct eo; simpl in H7; try congruence; subst.
+  Qed.
+
+  Lemma pool_steps_single_some p T σ i T' σ' ev:
+    pool_step p T σ i T' σ' (Some ev) ↔
+    pool_steps p T σ [i] T' σ' [ev].
+  Proof.
+    split.
+    - intros Hstep.
+      eapply pool_steps_step_some; eauto. constructor.
+    - inversion 1 as [|?????????? Hsteps]. 
+      inversion H0. subst.
+      destruct eo; simpl in H7; try congruence; subst.
+  Qed.
+
   Lemma pool_steps_trans p T T' T'' σ σ' σ'' I J t1 t2:
     pool_steps p T σ I T' σ' t1 →
     pool_steps p T' σ' J T'' σ'' t2 →
@@ -800,8 +824,8 @@ Section language.
   Definition not_stuck_pool p T σ := ∀ e i, T !! i = Some e → not_stuck p e σ.
   Definition pool_safe p T σ := ∀ T' σ' I t, pool_steps p T σ I T' σ' t → not_stuck_pool p T' σ'.
   Definition stuck_pool p T σ := (∃ e i, T !! i = Some e ∧ stuck p e σ).
-  Definition pool_reach_stuck p T σ :=
-    ∃ T' σ' I t, pool_steps p T σ I T' σ' t ∧ stuck_pool p T' σ'.
+  Definition pool_reach_stuck p T σ t :=
+    ∃ T' σ' I, pool_steps p T σ I T' σ' t ∧ stuck_pool p T' σ'.
 
   Lemma stuck_pool_not_not_stuck_pool p T σ :
     stuck_pool p T σ → ¬ not_stuck_pool p T σ.
@@ -812,10 +836,10 @@ Section language.
     - apply not_reducible in Hirred. done.
   Qed.
 
-  Lemma pool_reach_stuck_not_safe p T σ :
-    pool_reach_stuck p T σ → ¬ pool_safe p T σ.
+  Lemma pool_reach_stuck_not_safe p T σ t :
+    pool_reach_stuck p T σ t → ¬ pool_safe p T σ.
   Proof.
-    intros (T' & σ' & I & t & Hsteps & Hstuck) Hsafe.
+    intros (T' & σ' & I & Hsteps & Hstuck) Hsafe.
     apply Hsafe in Hsteps. eapply stuck_pool_not_not_stuck_pool; done.
   Qed.
 
@@ -903,14 +927,14 @@ Section language.
     - eapply Hsafe; first done. rewrite list_lookup_insert_ne //.
   Qed.
 
-  Lemma fill_reach_stuck_pool p T i e σ K :
+  Lemma fill_reach_stuck_pool p T i e σ K t :
     T !! i = Some e →
-    pool_reach_stuck p T σ →
-    pool_reach_stuck p (<[i := fill K e]> T) σ.
+    pool_reach_stuck p T σ t →
+    pool_reach_stuck p (<[i := fill K e]> T) σ t.
   Proof.
-    intros Hlook (T' & σ' & I & t & Hsteps & Hstuck).
+    intros Hlook (T' & σ' & I & Hsteps & Hstuck).
     eapply (pool_steps_fill_context _ _ K) in Hsteps as (e' & Hlook' & Hsteps); last done.
-    exists (<[i:=fill K e']> T'), σ', I, t; split; first done.
+    exists (<[i:=fill K e']> T'), σ', I; split; first done.
     destruct Hstuck as (e'' & j & Hlook'' & Hstuck).
     destruct (decide (i = j)).
     - subst. exists (fill K e'), j. assert (e'' = e') as -> by naive_solver.
@@ -919,11 +943,11 @@ Section language.
     - exists e'', j. rewrite list_lookup_insert_ne //.
   Qed.
 
-  Lemma pool_steps_reach_stuck p T I T' σ σ' t:
-    pool_steps p T σ I T' σ' t → pool_reach_stuck p T' σ' → pool_reach_stuck p T σ.
+  Lemma pool_steps_reach_stuck p T I T' σ σ' t t1:
+    pool_steps p T σ I T' σ' t → pool_reach_stuck p T' σ' t1 → pool_reach_stuck p T σ (t ++ t1).
   Proof.
-    intros H (e'' & σ'' & J & t' & Hstep & Hstuck).
-    exists e'', σ'', (I ++ J), (t ++ t'). split; last assumption.
+    intros H (e'' & σ'' & J & Hstep & Hstuck).
+    exists e'', σ'', (I ++ J). split; last assumption.
     by eapply pool_steps_trans.
   Qed.
 
@@ -998,14 +1022,14 @@ Section language.
     eapply Hsafe; done.
   Qed.
 
-  Lemma pool_reach_stuck_sub_pool p T1 T2 σ:
-    pool_reach_stuck p T1 σ →
+  Lemma pool_reach_stuck_sub_pool p T1 T2 σ t:
+    pool_reach_stuck p T1 σ t →
     T1 ⊆+ T2 →
-    pool_reach_stuck p T2 σ.
+    pool_reach_stuck p T2 σ t.
   Proof.
-    intros (T1' & σ' & I & t & Hsteps & Hstuck) Hsub.
+    intros (T1' & σ' & I & Hsteps & Hstuck) Hsub.
     eapply pool_steps_sub_pool in Hsteps as (T2' & J & Hsub' & Hsteps'); last done.
-    exists T2', σ', J, t; split; first done.
+    exists T2', σ', J; split; first done.
     destruct Hstuck as (e & i & Hlook & Hstuck).
     eapply lookup_submseteq in Hsub' as (j & Hlook'); last done.
     exists e, j; split; eauto.
@@ -1033,10 +1057,10 @@ Section language.
     apply list_elem_of_lookup. eauto.
   Qed.
 
-  Lemma pool_reach_stuck_reach_stuck p e σ i T:
-    reach_stuck p e σ →
+  Lemma pool_reach_stuck_reach_stuck p e σ i T t:
+    reach_stuck p e σ t →
     T !! i = Some e →
-    pool_reach_stuck p T σ.
+    pool_reach_stuck p T σ t.
   Proof.
     intros Hstuck Hlook.
     eapply pool_reach_stuck_sub_pool; first apply Hstuck.
@@ -1045,8 +1069,8 @@ Section language.
   Qed.
 
   Lemma stuck_reach_stuck P e σ:
-    stuck P e σ → reach_stuck P e σ.
-  Proof. intros Hs; exists [e], σ, [], []. split; [constructor|]. by eexists _, 0. Qed.
+    stuck P e σ → reach_stuck P e σ [].
+  Proof. intros Hs; exists [e], σ, []. split; [constructor|]. by eexists _, 0. Qed.
 
   Lemma fill_no_fork p e e' σ σ' K :
     step_no_fork_and_extcall p e σ e' σ' → step_no_fork_and_extcall p (fill K e) σ (fill K e') σ'.
@@ -1060,8 +1084,8 @@ Section language.
     induction 1; eauto using steps_no_fork_and_extcall, fill_no_fork.
   Qed.
 
-  Lemma fill_reach_stuck p e σ K :
-    reach_stuck p e σ → reach_stuck p (fill K e) σ.
+  Lemma fill_reach_stuck p e σ K t :
+    reach_stuck p e σ t → reach_stuck p (fill K e) σ t.
   Proof.
     intros Hreach; eapply (fill_reach_stuck_pool _ [e] 0); done.
   Qed.
@@ -1133,13 +1157,18 @@ Section language.
     eapply list_lookup_insert_eq, lookup_lt_Some, Hlook.
   Qed.
 
-  Lemma pool_reach_stuck_no_forks π p T e e' σ σ':
+  Lemma pool_reach_stuck_no_forks π p T e e' σ σ' t:
     T !! π = Some e →
-    steps_no_fork_and_extcall p e σ e' σ' → pool_reach_stuck p (<[π := e']>T) σ' → pool_reach_stuck p T σ.
+    steps_no_fork_and_extcall p e σ e' σ' 
+      → pool_reach_stuck p (<[π := e']>T) σ' t
+        → pool_reach_stuck p T σ t.
   Proof.
     intros HT Hnfs Hrs.
     pose proof no_forks_pool_steps _ _ _ _ _ _ _ Hnfs HT as [? [??]].
-    by apply: pool_steps_reach_stuck.
+    assert (t = [] ++ t) as ->. {
+      apply app_nil_l. 
+    }
+    eapply pool_steps_reach_stuck; eauto.
   Qed.
 
   Lemma pool_safe_no_forks p T e σ i e' σ' :
@@ -1182,12 +1211,15 @@ Section language.
     left. rewrite to_of_val. eauto.
   Qed.
 
-  Lemma reach_stuck_no_forks P e σ e' σ' :
-    reach_stuck P e' σ' → steps_no_fork_and_extcall P e σ e' σ' → reach_stuck P e σ.
+  Lemma reach_stuck_no_forks P e σ e' σ' t :
+    reach_stuck P e' σ' t → steps_no_fork_and_extcall P e σ e' σ' → reach_stuck P e σ t.
   Proof.
-    intros (T'' & σ'' & I & t' & Hsteps & Hstuck) (J & Hnfs)%no_forks_pool_steps_single_thread.
-    exists T'', σ'', (J ++ I), ([] ++ t'). split; last done.
-    by eapply pool_steps_trans.
+    intros (T'' & σ'' & I & Hsteps & Hstuck) (J & Hnfs)%no_forks_pool_steps_single_thread.
+    exists T'', σ'', (J ++ I). split; last done.
+    assert (t = [] ++ t) as ->. {
+      apply app_nil_l. 
+    }
+    eapply pool_steps_trans; eauto.
   Qed.
 
   Lemma safe_no_forks P e σ e' σ' :
@@ -1306,12 +1338,13 @@ Section safe_reach.
     eapply pool_safe_no_forks; [done..|]. by apply: fill_no_forks.
   Qed.
 
-  Lemma pool_safe_safe_reach_stuck π p T e σ Φ :
+  Lemma pool_safe_safe_reach_stuck π p T e σ Φ t:
     pool_safe p T σ →
     T !! π = Some e →
     safe_reach p e σ Φ →
-    (∀ e' σ', Φ e' σ' → pool_safe p (<[π := e']> T) σ' → pool_reach_stuck p (<[π := e']>T) σ') →
-    pool_reach_stuck p T σ.
+    (∀ e' σ', Φ e' σ' → pool_safe p (<[π := e']> T) σ' 
+      → pool_reach_stuck p (<[π := e']>T) σ' t) 
+        → pool_reach_stuck p T σ t.
   Proof.
     intros Hs Hlook Hsr Hp. edestruct Hsr as (e' & σ' & Hsteps & Hphi).
     { by eapply pool_safe_threads_safe. }

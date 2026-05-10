@@ -540,7 +540,7 @@ Proof.
           iExists (<[i := (fill K_t' (of_val vret_t), fill K_s' (of_val vret_s))]> P), σ_s_call, (I ++ [i]).
           rewrite -H0.
           iModIntro. iSplit. { iPureIntro. rewrite Hupd. rewrite app_nil_r. rewrite list_fmap_insert. simpl. rewrite Het'. unfold of_val. reflexivity.  }
-          admit.
+          iFrame.
         }
     + eapply fair_pool_step_inv in Hstep as (e_j & e_j_t' & efs_t & Hstep & Hlook' & Hupd & Hdecr).
       eapply list_lookup_fmap_Some_1 in Hlook' as ([e_j_t e_j_s] & -> & Hlookj); simpl in Hstep.
