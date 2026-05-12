@@ -716,6 +716,23 @@ Section language.
       destruct eo0, eo; simpl in H7; try congruence; subst.
   Qed.
 
+  Lemma pool_steps_single_some p T σ i T' σ' ev:
+    pool_step p T σ i T' σ' (Some ev) ↔
+    pool_steps p T σ [i] T' σ' [ev].
+  Proof.
+    split.
+    - intros Hstep.
+      eapply pool_steps_step_some; eauto. apply Pool_steps_refl.
+    - inversion 1 as [|?????????? Hsteps].
+      inversion H0; subst. 
+      destruct eo as [e | ] eqn:Heo.
+      + simpl in H7.
+        injection H7 as ->.
+        exact Hsteps.
+      + simpl in H7.
+        discriminate H7.
+  Qed.
+
   Lemma pool_steps_trans p T T' T'' σ σ' σ'' I J t1 t2:
     pool_steps p T σ I T' σ' t1 →
     pool_steps p T' σ' J T'' σ'' t2 →

@@ -535,12 +535,94 @@ Proof.
             rewrite Heo in Heo'. inversion Heo'.
             iSpecialize ("Hcont" $! vret_t with "[%]"); auto.
             iDestruct "Hcont" as "(%vret_s & %Haft_s & Hvret & Hclosed_g)".
-            pose proof (no_forks_pool_steps_single_thread _ _ _ _ _ Hnfs) as (I & Hpstep_s).
+            assert (Hlook_src : P.(src) !! i = Some e_s).
+            { 
+              rewrite list_lookup_fmap. 
+              rewrite Hlook. 
+              simpl. 
+              reflexivity. 
+            }
+            pose proof (no_forks_pool_steps P.(src) i _ _ _ _ _ Hnfs Hlook_src) as (I & Hpoolstepssource & HIandi).
 
           iExists (<[i := (fill K_t' (of_val vret_t), fill K_s' (of_val vret_s))]> P), σ_s_call, (I ++ [i]).
           rewrite -H0.
           iModIntro. iSplit. { iPureIntro. rewrite Hupd. rewrite app_nil_r. rewrite list_fmap_insert. simpl. rewrite Het'. unfold of_val. reflexivity.  }
-          admit.
+          iSplitL "Hvret". (* pool_steps from e_s to of_call to ret_value *)
+          {
+            injection Heo' as ->.
+            iDestruct "Hvret" as %Hvret.
+            subst vret_t.
+            (* pool_steps_trans / pool_steps_sub_pool *)
+            rewrite Heo.
+            assert ( [({| ee_fn := f'; ee_arg := v_s'; ee_ret := vret_s |})] = [] ++ [({| ee_fn := f'; ee_arg := v_s'; ee_ret := vret_s |})] ) as ->. {
+              apply app_nil_l.
+            }
+            iPureIntro.
+            eapply pool_steps_trans.
+            {(* pool_steps from e_s to of_call *)
+              assert (Hsub_pool : [e_s] ⊆+ P.(src)).
+              { 
+                apply singleton_submseteq_l.
+                apply (list_elem_of_lookup_2 (P.(src)) i).
+                auto.
+              }
+              exact Hpoolstepssource.
+            }
+            {(* pool_steps from of_call to ret_value *)
+              eapply pool_steps_single_some.
+              assert ((<[i:=(fill K_t' (of_val vret_s), fill K_s' (of_val vret_s))]> P).(src) = (<[i:=(fill K_t' (of_val vret_s), fill K_s' (of_val vret_s))]> P).(src) ++ []) as ->. { by rewrite app_nil_r. }
+              rewrite list_fmap_insert. simpl.
+              assert ((<[i:=fill K_s' (of_val vret_s)]> P.(src)) = (<[i:=fill K_s' (of_val vret_s)]> (<[i:=fill K_s' (of_call f' v_s')]> P.(src))) ) as ->. { rewrite list_insert_insert. rewrite decide_True; last done. reflexivity. }
+              eapply prim_step_pool_step.
+              - eapply fill_prim_step. eapply base_prim_step. eapply call_base_step_intro_no_body; auto.
+              - apply list_lookup_insert_eq. apply lookup_lt_is_Some_1. unfold is_Some. exists e_s. auto.
+            }
+          } 
+          iSplitL "Hsi". (* state_interp p_t σ_t p_s σ_s_call (<[i:=(fill K_t' (of_val v'), fill K_s' (of_val vret_s))]> P).(src) *)
+          {
+            assert (fill empty_ectx (fill K_s' (of_call f' v_s')) = fill K_s' (of_call f' v_s')) as ->.
+            { by rewrite fill_empty. }
+            assert ( (<[i:=(fill K_t' (of_val v'), fill K_s' (of_val vret_s))]> P).(src) = (<[i:=(fill K_s' (of_val vret_s))]> )(P.(src))) as ->. { rewrite list_fmap_insert. simpl. reflexivity. }
+            assert ((<[i:=fill K_s' (of_val vret_s)]> P.(src)) = (<[i:=fill K_s' (of_val vret_s)]> (<[i:=fill K_s' (of_call f' v_s')]> P.(src))) ) as ->. { rewrite list_insert_insert. rewrite decide_True; last done. reflexivity. }
+            iApply (state_interp_pure_prim_step with "Hsi").
+             - apply list_lookup_insert_eq. apply lookup_lt_is_Some_1. unfold is_Some. exists e_s. auto.
+             - intros σ_s0.
+               apply Prim_step'.
+               apply call_base_step.
+               { right. split; [auto |]. exists vret_s. split_and!; auto. }
+          }
+          (* must_step_all *)
+          assert (O ∖ list_to_set (I ++ [i]) = O ∖ {[i]}) as ->.
+          { 
+            set_solver.
+          }
+          iApply ("IHO" $! i D' with "[%] [%]").
+          { exact Hel. }
+          { 
+            assert ((<[i:=(fill K_t' (of_val v'), fill K_s' (of_val vret_s))]> P).(tgt) = (<[i:=(fill K_t' (of_val v'))]>) P.(tgt)) as ->.
+            { rewrite list_fmap_insert. simpl. reflexivity. }
+            apply subseteq_difference_l. 
+            assert ((threads P.(tgt)) ⊆ (threads (<[i:=fill K_t' (of_val v')]> P.(tgt)))) as Hthreads. {
+              apply threads_insert.
+            }
+            set_solver.
+          }
+          (* csim_expr_all *)
+          rewrite csim_expr_all_to_wo.
+          iApply (csim_expr_all_wo_split _ _ i (fill K_t' (of_val v')) (fill K_s' (of_val vret_s))).
+          { rewrite list_lookup_insert_eq; auto. apply lookup_lt_is_Some_1. unfold is_Some. eauto. }
+          { set_solver. }
+          { 
+            iSplitL "Hclosed_g Hpost".
+            { 
+                replace (∅ ∪ {[i]}: gset nat) with ({[i]}: gset nat) by set_solver.
+                iFrame. iApply (csim_expr_mono with "Hpost [Hclosed_g]").
+                by rewrite csim_expr_eq.
+            }  
+            {
+              rewrite -csim_expr_all_wo_insert; last set_solver. rewrite left_id_L. eauto.
+            }
+          }
         }
     + eapply fair_pool_step_inv in Hstep as (e_j & e_j_t' & efs_t & Hstep & Hlook' & Hupd & Hdecr).
       eapply list_lookup_fmap_Some_1 in Hlook' as ([e_j_t e_j_s] & -> & Hlookj); simpl in Hstep.
@@ -567,7 +649,7 @@ Proof.
            { intros k Hk. assert (k = j ∨ k = i) as [] by set_solver; subst; rewrite length_insert; by eapply lookup_lt_Some. }
            rewrite length_insert length_fmap.
            iFrame. rewrite csim_expr_all_wo_insert //. set_solver.
-Admitted.
+Qed.
 
 Lemma csim_expr_must_step_all P O D:
   O ⊆ threads P.(tgt) → csim_expr_all 0 P -∗ must_step_all 0 P O D.
