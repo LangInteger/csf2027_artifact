@@ -40,7 +40,7 @@ Section meta_level_simulation.
     msim T_t σ_t T_s σ_s V →
     pool_safe p_s T_s σ_s →
     T_t !! i = Some (of_val v_t) →
-    ∃ T_s' σ_s' I t, pool_steps p_s T_s σ_s I T_s' σ_s' t ∧ msim T_t σ_t T_s' σ_s' (V ∪ {[i]}).
+    ∃ T_s' σ_s' I, pool_steps p_s T_s σ_s I T_s' σ_s' [] ∧ msim T_t σ_t T_s' σ_s' (V ∪ {[i]}).
   Proof.
     intros Hsim Hsafe Hlook. eapply msim_length in Hsim as Hlen.
     assert (is_Some (T_s !! i)) as [e_s Hlook'].
@@ -50,7 +50,6 @@ Section meta_level_simulation.
       eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
       eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
       eapply sat_exists in Hsim as [I Hsim]; exists I.
-      eapply sat_exists in Hsim as [t Hsim]; exists t.
       eapply sat_sep in Hsim as [Hdone Hsim].
       eapply sat_elim in Hdone. split; [exact Hdone|exact Hsim].
     - simpl; clear Hsim. iIntros "(SI & %Hvals & Hsims)".
@@ -61,7 +60,7 @@ Section meta_level_simulation.
         iDestruct "Post" as (v_t' v_s Heq1 Heq2) "Val". rewrite fill_empty.
         eapply of_val_inj in Heq1 as <-. subst e_s'.
         eapply no_forks_pool_steps in Hnfs as (I & Hpool & _); last done.
-        iModIntro. iExists (<[i := (of_val v_s)]> T_s), σ_s', I, [].
+        iModIntro. iExists (<[i := (of_val v_s)]> T_s), σ_s', I.
         iSplit; first done. iFrame. iSplit.
         * iPureIntro. intros j. destruct (decide (j = i)) as [->|Hne].
           { exists v_t, v_s. split; first done.
@@ -136,7 +135,10 @@ Section meta_level_simulation.
     msim T_t σ_t T_s σ_s V →
     pool_safe p_s T_s σ_s →
     pool_step p_t T_t σ_t i T_t' σ_t' eo →
-    ∃ T_s' σ_s' J t, pool_steps p_s T_s σ_s J T_s' σ_s' t ∧ msim T_t' σ_t' T_s' σ_s' V.
+    ∃ T_s' σ_s' J t,
+      pool_steps p_s T_s σ_s J T_s' σ_s' t ∧
+      TraceRel (match eo with None => [] | Some ev => [ev] end) t ∧
+      msim T_t' σ_t' T_s' σ_s' V.
   Proof.
     intros Hsim Hsafe Hstep. eapply pool_step_iff in Hstep as Hstep'.
     destruct Hstep' as (e_t & e_t' & efs & Hprim & Hlook & Hupd).
@@ -148,9 +150,10 @@ Section meta_level_simulation.
       eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
       eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
       eapply sat_exists in Hsim as [J Hsim]; exists J.
-      eapply sat_exists in Hsim as [t Hsim]; exists t.
+      eapply sat_exists in Hsim as [t Hsim]; exists (match eo with | Some ev => [ev] | None => [] end).
       eapply sat_sep in Hsim as [Hdone Hsim].
-      eapply sat_elim in Hdone. split; [exact Hdone|exact Hsim].
+      eapply sat_elim in Hdone. repeat split; [exact Hdone | | exact Hsim].
+      destruct eo as [ev|] eqn:Heo; apply trace_rel_reflexive.
     - simpl; clear Hsim. iIntros "(SI & %Hvals & Hsims)".
       iPoseProof (big_sepL2_insert_acc with "Hsims") as "[Hsim Hpost]"; eauto.
       rewrite csim_expr_unfold. iMod ("Hsim" with "[$SI]") as "[Val|Step]".
@@ -160,9 +163,10 @@ Section meta_level_simulation.
         subst e_t. exfalso. by eapply val_prim_step.
       + iDestruct "Step" as "[[_ Step]|Call]".
         {
-          iMod ("Step" with "[//]") as "[Heot [(-> & SI & Hsim) | NoStutter]]".
+          iMod ("Step" with "[//]") as "[%Heot [(-> & SI & Hsim) | NoStutter]]".
           * iModIntro. iExists T_s, σ_s, [], _.
-            iSplit; first by iPureIntro; constructor.
+            iSplitR. 
+            { iPureIntro. rewrite Heot. constructor. }
             iFrame. rewrite Hupd right_id. iSplit.
             { iPureIntro. intros j Hj. eapply Hvals in Hj as (v_t & v_s & Hlook1 & Hlook2).
               exists v_t, v_s. split; last done. eapply pool_step_value_preservation, Hlook1.
@@ -172,8 +176,9 @@ Section meta_level_simulation.
           * iDestruct "NoStutter" as (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim')  "(SI & Hsim & Hforks)".
             rewrite fill_empty.
             eapply no_forks_then_prim_step_pool_steps in Hnfs as (J & Hsteps & _); eauto.
-            iModIntro. iExists _, _, _, _; iSplit; first done.
-            iFrame. iSplit.
+            iModIntro. iExists (<[i:=e_s'']> T_s ++ efs_s), σ_s'', J, _; iSplitR.
+            { rewrite Heot. iPureIntro. simpl in *. auto. }
+            iFrame. iSplitR.
             { iPureIntro. intros j Hj. eapply Hvals in Hj as (v_t & v_s & Hlook1 & Hlook2).
               exists v_t, v_s. split; eauto using pool_step_value_preservation, pool_steps_value_preservation. }
             iSpecialize ("Hpost" $! e_t' e_s'' with "Hsim").
@@ -226,21 +231,31 @@ Section meta_level_simulation.
     rewrite big_sepL2_alt. iDestruct "Hsims" as "[_ Hsims]".
     iApply csim_expr_to_pool. done.
   Qed.
-
+ 
   (* derived lemmas *)
   Lemma msim_steps T_t T_s σ_t σ_s T_t' σ_t' I V t_t:
     msim T_t σ_t T_s σ_s V →
     pool_safe p_s T_s σ_s →
     pool_steps p_t T_t σ_t I T_t' σ_t' t_t →
-    ∃ T_s' σ_s' J t_s, pool_steps p_s T_s σ_s J T_s' σ_s' t_s ∧
-    msim T_t' σ_t' T_s' σ_s' V.
+    ∃ T_s' σ_s' J t_s,
+      pool_steps p_s T_s σ_s J T_s' σ_s' t_s ∧
+      TraceRel t_t t_s ∧
+      msim T_t' σ_t' T_s' σ_s' V.
   Proof.
     intros Hsim Hsafe; induction 1 as [T_t σ_t|T_t T_t' T_t'' σ_t σ_t' σ_t'' i I eo t1 Hstep Hsteps IH] in T_s, σ_s, Hsim, Hsafe.
-    - exists T_s, σ_s, []. eauto using Pool_steps_refl.
-    - eapply msim_step in Hstep as (T_s' & σ_s' & J1 & t2 & Hsteps_src & Hsim'); [|by eauto..].
-      eapply IH in Hsim' as (T_s'' & σ_s'' & J2 & t3 & Hsteps_src' & Hsim''); last by eapply pool_steps_safe.
-      exists T_s'', σ_s'', (J1 ++ J2), (t2 ++ t3). split; last done.
-      by eapply pool_steps_trans.
+    - exists T_s, σ_s, [], []. repeat split; eauto.
+       + apply Pool_steps_refl.
+       + apply trace_rel_reflexive.
+    - eapply msim_step in Hstep as (T_s' & σ_s' & J1 & t2 & Hsteps_src & Htracerel & Hsim'); [|by eauto..].
+      eapply IH in Hsim' as (T_s'' & σ_s'' & J2 & t3 & Hsteps_src' & Htracerel' & Hsim''); last by eapply pool_steps_safe.
+      exists T_s'', σ_s'', (J1 ++ J2), (t2 ++ t3). repeat split; last done.
+      + by eapply pool_steps_trans.
+      + destruct eo as [ev|] eqn:Eqeo.
+        * pose proof (trace_rel_eq _ _ Htracerel) as Heq1.
+          pose proof (trace_rel_eq _ _ Htracerel') as Heq2.
+          assert (ev :: t1 = [ev] ++ t1) as ->. { simpl. reflexivity. }
+          subst. apply trace_rel_reflexive.
+        * inversion Htracerel. simpl. auto.
   Qed.
 
   Lemma msim_safety T_t T_s σ_t σ_s V:
@@ -249,7 +264,7 @@ Section meta_level_simulation.
     pool_safe p_t T_t σ_t.
   Proof.
     intros Hsim Hsafe T_t' σ_t' I t Hsteps e_t i Hlook.
-    eapply msim_steps in Hsteps as (T_s' & σ_s' & J & t' & Hsteps_src & Hsim'); [|eauto..].
+    eapply msim_steps in Hsteps as (T_s' & σ_s' & J & t' & Hsteps_src & Htracrel & Hsim'); [|eauto..].
     eapply msim_not_stuck; eauto using pool_steps_safe.
   Qed.
 
@@ -278,20 +293,21 @@ Section meta_level_simulation.
     (∀ i, i ∈ U → ∃ v_t, T_t !! i = Some (of_val v_t)) →
     msim T_t σ_t T_s σ_s V →
     pool_safe p_s T_s σ_s →
-    ∃ T_s' σ_s' I t, pool_steps p_s T_s σ_s I T_s' σ_s' t ∧ msim T_t σ_t T_s' σ_s' (V ∪ U).
+    ∃ T_s' σ_s' I, pool_steps p_s T_s σ_s I T_s' σ_s' [] ∧ msim T_t σ_t T_s' σ_s' (V ∪ U).
   Proof.
     intros Hsub. revert V T_s σ_t σ_s.
     induction (set_wf U) as [U _ IH]; intros V T_s σ_t σ_s Hsim Hsafe.
     destruct (decide (U ≡ ∅)) as [->%leibniz_equiv|[i Hi]%set_choose].
-    - exists T_s, σ_s, [], []. split; first constructor.
+    - exists T_s, σ_s, []. split; first constructor.
       by replace (V ∪ ∅) with V by set_solver.
     - eapply Hsub in Hi as Hx; destruct Hx as [v_t Hlook].
-      eapply msim_add_val in Hsim as (T_s' & σ_s' & I & t & Hsteps & Hsim); [|eauto..].
-      eapply (IH (U ∖ {[i]})) in Hsim as (T_s'' & σ_s'' & J & t' & Hsteps'' & Hsim); first last.
+      eapply msim_add_val in Hsim as (T_s' & σ_s' & I & Hsteps & Hsim); [|eauto..].
+      eapply (IH (U ∖ {[i]})) in Hsim as (T_s'' & σ_s'' & J & Hsteps'' & Hsim); first last.
       + by eapply pool_steps_safe.
       + set_solver.
       + set_solver.
-      + exists T_s'', σ_s'', (I ++ J), (t ++ t'). split; first by eapply pool_steps_trans.
+      + exists T_s'', σ_s'', (I ++ J). assert ([] = [] ++ []) as ->. { auto. } 
+        split; first by eapply pool_steps_trans.
         revert Hsim.
         replace (V ∪ {[i]} ∪ (U ∖ {[i]})) with (V ∪ U); first done.
         eapply leibniz_equiv. rewrite -union_assoc. f_equiv.
@@ -304,23 +320,26 @@ Section meta_level_simulation.
     pool_steps p_t T_t σ_t I T_t' σ_t' t_t →
     ∃ T_s' σ_s' J U t_s,
       pool_steps p_s T_s σ_s J T_s' σ_s' t_s ∧
+      TraceRel t_t t_s ∧
       msim T_t' σ_t' T_s' σ_s' U ∧
       (∀ i v_t, T_t' !! i = Some (of_val v_t) →
       ∃ v_s, T_s' !! i = Some (of_val v_s) ∧ sat (state_interp p_t σ_t' p_s σ_s' T_s' ∗ ext_rel i v_t v_s)).
   Proof.
     (* first we exectute the simulation to v_t *)
-    intros Hsim Hstuck Htgt; eapply msim_steps in Hsim as (T_s' & σ_s' & J1 & t_1 & Hsrc & Hsim); [|eauto..].
+    intros Hsim Hstuck Htgt; eapply msim_steps in Hsim as (T_s' & σ_s' & J1 & t_1 & Hsrc & Htracerel & Hsim); [|eauto..].
     (* then we add finish all the threads where the target has been evaluated to a value *)
-    eapply (msim_finish_source _ _ _ _  (threads T_t' ∖ active_threads T_t')) in Hsim
-      as (T_s'' & σ_s'' & J2 & t_2 & Hsrc' & Hsim); first last.
+    eapply (msim_finish_source _ _ _ _ (threads T_t' ∖ active_threads T_t')) in Hsim
+      as (T_s'' & σ_s'' & J2 & Hsrc' & Hsim); first last.
     - by eapply pool_steps_safe.
     - intros i [Ht Hact]%elem_of_difference.
       eapply threads_spec in Ht as [e Hlook].
       destruct (to_val e) as [v_t|] eqn: He.
       + eapply of_to_val in He. exists v_t. by subst.
       + exfalso. eapply Hact, active_threads_spec; eauto.
-    - exists T_s'', σ_s'', (J1 ++ J2), (V ∪ threads T_t' ∖ active_threads T_t'), (t_1 ++ t_2).
+    - exists T_s'', σ_s'', (J1 ++ J2), (V ∪ threads T_t' ∖ active_threads T_t'), (t_1).
+      assert (t_1 = t_1 ++ []) as ->. { apply app_nil_end_deprecated. } 
       repeat split; eauto using pool_steps_trans.
+      { assert (t_1 ++ [] = t_1) as ->. { symmetry. apply app_nil_end_deprecated. } auto. }
       intros i v_t Hlook.
       eapply (msim_proj_val _ _ _ _ i) in Hsim as (v_t' & v_s & Hlook1 & Hlook2 & Hsat).
       3: { eapply pool_steps_safe; [done|]. by eapply pool_steps_safe. }
@@ -386,7 +405,7 @@ Section adequacy_statement.
       split; last split.
       - intros Hfair. eapply (msim_fair_divergence (sat:=sat_frame _)); eauto.
       - intros v_t T_t σ_t' J t_t Hsteps.
-        eapply msim_return in Hsim as (T_s & σ_s' & J' & U & t_s & Hsteps' & _ & Hvals); eauto.
+        eapply msim_return in Hsim as (T_s & σ_s' & J' & U & t_s & Hsteps' & Htracerel & _ & Hvals); eauto.
         destruct (Hvals 0 v_t) as (v_s & Hlook' & Hsat'); first done.
         destruct T_s as [|? T_s]; first done.
         simpl in Hlook'. injection Hlook' as [= ->].
@@ -394,8 +413,7 @@ Section adequacy_statement.
         rewrite /sat_frame in Hsat'.
         eapply sat_mono in Hsat'; first by eapply sat_elim.
         iIntros "(H1 & H2 & H3)". 
-        admit.
-        (* by iApply "H1". *)
+        iSplitL "H1 H3"; [by iApply "H1"| iPureIntro; auto].
       - eapply (msim_safety (sat:=sat_frame _)); eauto.
     }
     {
