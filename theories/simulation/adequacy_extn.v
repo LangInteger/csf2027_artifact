@@ -164,7 +164,7 @@ Section meta_level_simulation.
       + iDestruct "Step" as "[[_ Step]|Call]".
         {
           iMod ("Step" with "[//]") as "[%Heot [(-> & SI & Hsim) | NoStutter]]".
-          * iModIntro. iExists T_s, σ_s, [], _.
+          * iModIntro. iExists T_s, σ_s, [], [].
             iSplitR. 
             { iPureIntro. rewrite Heot. constructor. }
             iFrame. rewrite Hupd right_id. iSplit.
@@ -176,7 +176,7 @@ Section meta_level_simulation.
           * iDestruct "NoStutter" as (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim')  "(SI & Hsim & Hforks)".
             rewrite fill_empty.
             eapply no_forks_then_prim_step_pool_steps in Hnfs as (J & Hsteps & _); eauto.
-            iModIntro. iExists (<[i:=e_s'']> T_s ++ efs_s), σ_s'', J, _; iSplitR.
+            iModIntro. iExists (<[i:=e_s'']> T_s ++ efs_s), σ_s'', J, []; iSplitR.
             { rewrite Heot. iPureIntro. simpl in *. auto. }
             iFrame. iSplitR.
             { iPureIntro. intros j Hj. eapply Hvals in Hj as (v_t & v_s & Hlook1 & Hlook2).
@@ -188,16 +188,79 @@ Section meta_level_simulation.
         {
           iDestruct "Call" as (f K_t_ v_t_ K_s' v_s_ σ_s_call) 
               "(%Heq_et & %Hpt_f & %Hps_f & %Hnfs & %Heq_v & Hsi & Hcont)".
-          subst e_t.
-          inv Hprim. 
-          pose proof (pool_step_fill_context _ (fill K_t_ (of_call f v_s_)) K i _ _ _ _ _ _ Hstep Hlook)
-            as (e' & He' & Hpoolstep).
-          assert ((<[i:=fill K e']> (<[i:=fill K e2']> T_t ++ efs)) = (<[i:=fill K e']> T_t) ++ efs) as Heq.
-          { rewrite insert_app_l. - rewrite list_insert_insert_eq. done. - apply lookup_lt_is_Some. exists (fill K e2'). apply list_lookup_insert_eq. apply lookup_lt_is_Some. exists (fill K_t_ (of_call f v_s_)). auto. }
-          rewrite Heq in Hpoolstep. 
-          admit.
+          subst e_t. subst v_t_.
+
+          eapply prim_step_call_inv in Hprim as
+            [(fn & Hpt_some & Het_t' & -> & -> & ->)
+            |(Hpt_none & vret_t & Haft_t & Het_t' & -> & -> & Heo)].
+          { rewrite Hpt_some in Hpt_f. discriminate. }
+          clear Hpt_none.
+          iDestruct ("Hcont" $! vret_t with "[%]") as (vret_s) "(%Haft_s & %Heq_ret & Hsim_post)"; first done.
+          subst vret_s.
+
+          set (ev := ExtEvent f v_s_ vret_t).
+          have Hprim_s : prim_step p_s (fill K_s' (of_call f v_s_)) σ_s_call (fill K_s' (of_val vret_t)) σ_s_call [] (Some ev).
+          { apply Prim_step'. eapply call_base_step_intro_no_body; done. }
+          eapply (no_forks_then_prim_step_pool_steps T_s i p_s e_s σ_s
+            (fill K_s' (of_call f v_s_)) σ_s_call
+            (fill K_s' (of_val vret_t)) σ_s_call [] (Some ev))
+            in Hnfs as (J & Hsteps_src & HJset); [|exact Hprim_s|exact Hlook'].
+          
+          iModIntro.
+          
+          iExists (<[i := fill K_s' (of_val vret_t)]> T_s), σ_s_call, J, (match eo with | Some ev => [ev] | None => [] end).
+          iSplitR.
+          { iPureIntro.
+            subst ev.
+            rewrite app_nil_r in Hsteps_src.
+            simpl in Hsteps_src.
+            rewrite Heo.
+            exact Hsteps_src.
+          }
+          
+          iSplitL "Hsi".
+          { 
+            assert (fill empty_ectx (fill K_s' (of_call f v_s_)) = fill K_s' (of_call f v_s_)) as -> by (rewrite fill_empty; done).
+            pose proof (state_interp_pure_prim_step p_t σ_t p_s σ_s_call
+              (fill K_s' (of_call f v_s_)) (<[i:=fill K_s' (of_call f v_s_)]> T_s) i
+              (fill K_s' (of_val vret_t)) eo) as Hsim_step.
+            assert (<[i:=fill K_s' (of_call f v_s_)]> T_s !! i = Some (fill K_s' (of_call f v_s_))) as Hlook''. { apply list_lookup_insert_eq. apply lookup_lt_is_Some_1. exists e_s. exact Hlook'. }
+            have Hprim_any :
+              ∀ σ_s0 : state Λ,
+                prim_step p_s (fill K_s' (of_call f v_s_)) σ_s0
+                            (fill K_s' (of_val vret_t)) σ_s0 [] eo.
+            {
+              intro σ_s0.
+              rewrite Heo.
+              apply Prim_step'.
+              eapply call_base_step_intro_no_body; eauto.
+            }
+            pose proof (Hsim_step Hlook'' Hprim_any) as Hsim_step.
+            assert ((<[i:=fill K_s' (of_val vret_t)]> 
+              (<[i:=fill K_s' (of_call f v_s_)]> T_s)) = (<[i:=fill K_s' (of_val vret_t)]> T_s)) as <-. {
+              apply list_insert_insert_eq.
+            }
+            iPoseProof Hsim_step as "Hsim_step".
+            iApply ("Hsim_step" with "Hsi") .
+          }
+          iSplit.
+          { iPureIntro. intros j Hj.
+            eapply Hvals in Hj as (v_t & v_s & Hlook1 & Hlook2).
+            exists v_t, v_s. split.
+            - eauto using pool_step_value_preservation.
+            - assert ((<[i:=fill K_s' (of_val vret_t)]> T_s) = (<[i:=fill K_s' (of_val vret_t)]> T_s) ++ []) as ->. { rewrite app_nil_r. done. }
+              eapply pool_steps_value_preservation; eauto.
+          }
+          iSpecialize ("Hpost" $! (fill K_t_ (of_val vret_t)) (fill K_s' (of_val vret_t)) with "Hsim_post").
+          rewrite Hupd.
+          rewrite Het_t'.
+        
+          assert ((<[i:=fill K_t_ (of_class (ExprVal vret_t))]> T_t ++ []) = (<[i:=fill K_t_ (of_val vret_t)]> T_t)) as ->. {
+            rewrite app_nil_r. done.
+          }
+          rewrite -(list_insert_id T_s i e_s) //.
         }
-  Admitted.
+  Qed.
 
   Lemma msim_not_stuck (T_t T_s: tpool Λ) (σ_t σ_s: state Λ) V i e_t :
     msim T_t σ_t T_s σ_s V →
