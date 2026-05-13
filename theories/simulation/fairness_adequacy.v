@@ -346,7 +346,7 @@ Proof.
     }
     {
       iDestruct "Call" as (f K_t v_t K_s' v_s σ_s_call) 
-        "(%Heq_et & %Hpt_none & %Hps_none & %Hsrc_to_call & %Heq_v & Hsi & Hafter)".
+        "(%Heq_et & %Hpt_none & %Hps_none & %Hsrc_to_call & %Heq_v & %Hextpre & Hsi & Hafter)".
       subst e_t.
       eapply prim_step_call_inv in Hprim as [(fn & Hnof & _) | (_ & v' & Haft_t & Het' & -> & -> & Heo)].
       { rewrite Hnof in Hpt_none. discriminate Hpt_none. }
@@ -527,7 +527,7 @@ Proof.
         {
           eapply fair_pool_step_inv in Hstep as (e_t_alt & e_t' & efs_t & Hstep & Hlook' & Hupd & Hdecr).
           rewrite list_lookup_fmap Hlook //= in Hlook'. injection Hlook' as <-.
-          iDestruct "HCall" as (f' K_t' v_t' K_s' v_s' σ_s_call) "(-> & %Hpt & %Hps & %Hnfs & -> & Hsi & Hcont)".
+          iDestruct "HCall" as (f' K_t' v_t' K_s' v_s' σ_s_call) "(-> & %Hpt & %Hps & %Hnfs & -> & %Hextpre & Hsi & Hcont)".
           pose proof (prim_step_call_inv _ _ _ _ _ _ _ _ _ Hstep) as [(fn & Hhasf & _) | (_ & v' & Hafter_t & Het' & -> & -> & Heo)].
           - rewrite Hhasf in Hpt. discriminate Hpt.
           - pose proof (prim_step_call_inv _ _ _ _ _ _ _ _ _ Hstep) as [(fn & Hfexist_t & _) | (_ & vret_t & Haft_t & Het'' & _ & _ & Heo')].

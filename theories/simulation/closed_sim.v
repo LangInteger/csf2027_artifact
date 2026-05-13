@@ -60,6 +60,7 @@ Section fix_lang.
           ⌜P_s !! f = None⌝ ∗
           ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
           ⌜v_t = v_s⌝ ∗
+          ⌜external_pre f v_t⌝ ∗  
           state_interp P_t σ_t P_s σ_s'
             (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
           (∀ vret_t,
@@ -90,7 +91,7 @@ Section fix_lang.
       iIntros "!>" (?????). by iApply "Hgreatest".
     + iRight. iRight.
       iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s')
-        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs & HSI & Hcont)".
+        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs & %Hextpre & HSI & Hcont)".
       iExists f, K_t, v_t, K_s', v_s, σ_s'.
       iSplit; first by iPureIntro.
       iSplit; first by iPureIntro.
@@ -98,6 +99,7 @@ Section fix_lang.
       iSplit; first by iPureIntro.
       iSplit; first by iPureIntro.
       iFrame "HSI".
+      iSplitR; first by iPureIntro.
       iIntros (vret_t) "%Hafter".
       iDestruct ("Hcont" $! vret_t with "[]") as (vret_s) "(%Hafter_s & %Heqret & Hg1)".
       { iPureIntro. exact Hafter. }
@@ -129,7 +131,7 @@ Section fix_lang.
       by iIntros (??) "?".
     + iRight. iRight.
       iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s')
-        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs & HSI & Hcont)".
+        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs  & %Hextpre & HSI & Hcont)".
       iExists f, K_t, v_t, K_s', v_s, σ_s'.
       repeat (iSplit; first by iPureIntro).
       iFrame "HSI".
@@ -303,6 +305,7 @@ Section fix_lang.
           ⌜P_s !! f = None⌝ ∗
           ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
           ⌜v_t = v_s⌝ ∗
+          ⌜external_pre f v_t⌝ ∗  
           state_interp P_t σ_t P_s σ_s'
             (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
           (∀ vret_t,
@@ -425,7 +428,7 @@ Section fix_lang.
       iIntros "!>" (?????) "?"; by iRight.
     + iModIntro; iRight. iRight.
       iDestruct "Hex" as (f K_t v_t K_s' v_s σ_s')
-        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs & HSI & Hcont)".
+        "(%Heq & %Hptnone & %Hpsnone & %Hsteps & %Hvs & %Hextpre & HSI & Hcont)".
       iExists f, K_t, v_t, K_s', v_s, σ_s'.
       repeat (iSplit; first by iPureIntro).
       iFrame "HSI".
@@ -560,7 +563,7 @@ Section fix_lang.
           iApply (big_sepL2_impl with "Hforks"). clear.
           iIntros "!>" (π' e_t e_s ??) "H". rewrite length_insert. by iRight.
       + iModIntro. iRight. iRight.
-        iDestruct "Call" as (f K_t0 v_t K_s'0 v_s σ_s'0) "(%Heq & %HPt & %HPs & %Hsteps_source & %Hvv & HSI & Hcont)".
+        iDestruct "Call" as (f K_t0 v_t K_s'0 v_s σ_s'0) "(%Heq & %HPt & %HPs & %Hsteps_source & %Hvv & %Hextpre & HSI & Hcont)".
         iExists f, K_t0, v_t, K_s'0, v_s, σ_s'0.
         iSplit; [done|]. 
         iSplit; [done|]. (* P_t !! f = None *)
@@ -572,6 +575,7 @@ Section fix_lang.
           - exact Hsteps_source. 
         }
         iSplit; [done|].
+        iSplitR. { by iPureIntro. }
         iSplitL "HSI".
         { rewrite list_insert_insert_eq. iFrame "HSI". }
         iIntros (vret_t) "%Haf".
@@ -600,7 +604,7 @@ Section fix_lang.
         { iApply (big_sepL2_impl with "Hfrk").
           iIntros "!>" (?????) "?". iRight. by rewrite csim_expr_eq. }
     - iModIntro. iRight. iRight.
-      iDestruct "Hcall" as (f K_t0_h v_t K_s'0_h v_s σ_s') "(-> & %HPt & %HPs & %Hsteps & -> & HSI & Hcont_call)".
+      iDestruct "Hcall" as (f K_t0_h v_t K_s'0_h v_s σ_s') "(-> & %HPt & %HPs & %Hsteps & -> & %Hextrel & HSI & Hcont_call)".
       iExists f, (comp_ectx K_t K_t0_h), v_s, (comp_ectx K_s K_s'0_h), v_s, σ_s'.
       iSplitR. { iPureIntro. by rewrite -fill_comp. }
       iSplitR. { done. } (* P_t !! f = None *)
@@ -608,6 +612,7 @@ Section fix_lang.
       iSplitR. 
       { iPureIntro. rewrite -fill_comp. by apply fill_no_forks. }
       iSplitR. { done. } 
+      iSplitR. { by iPureIntro. }
       iSplitL "HSI".
       { by rewrite -!fill_comp. }
       iIntros (vret_t Haf).
@@ -691,7 +696,7 @@ Section fix_lang.
         iApply (big_sepL2_impl with "Hfrk").
         iIntros "!>" (?????) "?". by iRight.
     - iModIntro. iRight. iRight.
-      iDestruct "Hcall" as (f K_t' v_t K_s' v_s σ_s') "(-> & %HPt & %HPs & %Hsteps & -> & HSI & Hcont)".
+      iDestruct "Hcall" as (f K_t' v_t K_s' v_s σ_s') "(-> & %HPt & %HPs & %Hsteps & -> & %Hextpre & HSI & Hcont)".
       iExists f, K_t', v_s, K_s', v_s, σ_s'.
       repeat iSplit; try done.
       iFrame "HSI".
@@ -744,7 +749,7 @@ Section fix_lang.
         iExists e_s'', e_s''', σ_s'', σ_s''', efs_s. iFrame. iPureIntro.
         by eapply no_forks_trans.
     - iRight. iRight.
-      iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s'0) "(-> & %HPt & %HPs & %Hsteps_further & -> & HSI & Hcont)".
+      iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s'0) "(-> & %HPt & %HPs & %Hsteps_further & -> & %Hextpre & HSI & Hcont)".
       iExists f, K_t, v_s, K_s', v_s, σ_s'0.
       repeat iSplit; try done.
       -- iPureIntro. by eapply no_forks_trans.
@@ -791,7 +796,7 @@ Section fix_lang.
     iIntros (P_t' σ_t P_s' σ_s T_s K_s) "[Hstate [% %]]".
     rewrite /progs_are; iDestruct ("Hprog" with "Hstate") as "[% %]"; subst P_t' P_s'.
     iMod ("Hsim" with "[$Hstate //]") as "[Hsim|[Hsim|Hsim]]"; iModIntro; [eauto | rewrite sim_expr_eq; eauto | ].
-    iDestruct "Hsim" as (f K_t v_t K_s' v_s σ_s') "(% & %Hnfs & Hval & Hstate & Hcont)".
+    iDestruct "Hsim" as (f K_t v_t K_s' v_s σ_s') "(% & %Hnfs & %Hextpre & Hval & Hstate & Hcont)".
     subst e_t. iRight.
     (* the function is in the source table *)
     (* updated: the function can miss in the table *)

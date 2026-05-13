@@ -130,7 +130,6 @@ Section meta_level_simulation.
         }
   Qed.
 
-
   Lemma msim_step (T_t T_t' T_s: tpool Λ) (σ_t σ_t' σ_s: state Λ) i V eo:
     msim T_t σ_t T_s σ_s V →
     pool_safe p_s T_s σ_s →
@@ -187,7 +186,7 @@ Section meta_level_simulation.
         }
         {
           iDestruct "Call" as (f K_t_ v_t_ K_s' v_s_ σ_s_call) 
-              "(%Heq_et & %Hpt_f & %Hps_f & %Hnfs & %Heq_v & Hsi & Hcont)".
+              "(%Heq_et & %Hpt_f & %Hps_f & %Hnfs & %Heq_v & %Hextpre & Hsi & Hcont)".
           subst e_t. subst v_t_.
 
           eapply prim_step_call_inv in Hprim as
@@ -282,8 +281,19 @@ Section meta_level_simulation.
       rewrite Heq1 to_of_val. naive_solver.
     + iDestruct "Step" as "[[%Hred _] | HCall]".
       { iModIntro. iPureIntro. by right. }
-      { admit. }
-  Admitted.
+      { 
+        iDestruct "HCall" as (f K_t v_t0 K_s' v_s0 σ_s') "(%Heq & %Hpt & %Hps & %Hnfs & %Heqv & %Hextpre & Hsi & Hcont)".
+        destruct Hextpre as (vret_t & Haft).
+        iModIntro. iPureIntro. right.
+        unfold reducible.
+        eexists (fill K_t (of_val vret_t)), σ_t, ([] : list (expr Λ)),
+                (Some (ExtEvent f v_t0 vret_t)).
+        rewrite Heq.
+        eapply fill_prim_step.
+        eapply base_prim_step.
+        eapply call_base_step_intro_no_body; eauto.
+      }
+  Qed.
 
   Lemma msim_sim_pool T_t σ_t T_s σ_s V:
     msim T_t σ_t T_s σ_s V →
