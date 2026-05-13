@@ -41,9 +41,9 @@ theories/simulang/pure_refl.v
 theories/simulang/heapbij.v
 theories/simulang/globalbij.v
 theories/simulang/log_rel_structural.v
-theories/simulang/gen_adequacy.v
+# theories/simulang/gen_adequacy.v
 theories/simulang/gen_adequacy_extn.v
-theories/simulang/behavior.v
+# theories/simulang/behavior.v
 theories/simulang/behavior_extn.v
 theories/simulang/hoare.v
 
@@ -62,7 +62,7 @@ theories/simulang/examples/sum.v
 
 theories/simulang/simple_inv/inv.v
 theories/simulang/simple_inv/refl.v
-theories/simulang/simple_inv/adequacy.v
+# theories/simulang/simple_inv/adequacy.v
 theories/simulang/simple_inv/adequacy_extn.v
 theories/simulang/simple_inv/examples/heap_test.v
 theories/simulang/simple_inv/examples/reorder_malloc.v

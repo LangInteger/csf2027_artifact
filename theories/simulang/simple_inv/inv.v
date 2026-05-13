@@ -47,10 +47,10 @@ Section fix_heap.
     have [l[v[m[[<-] Hsome]]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)"; first last.
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#?"; [done| naive_solver |]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
-    iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
+    iModIntro. iSplitR; eauto. iExists _, _, _.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id.
     iSplitR "Hsim".
     - iExists L. iFrame. by iApply "Hclose".
@@ -68,11 +68,12 @@ Section fix_heap.
     have [l[v[m[[<-] Hsome]]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)".
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#Hv"; [done| naive_solver |]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
     iMod (alloc_rel_write with "Halloc Hσ_s Hσ_t Hv") as "[Halloc [Hσ_s Hσ_t]]"; [done|naive_solver|].
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id.
     iSplitR "Hsim".
     - iExists L. iFrame "Hgs". by iApply "Hclose".
@@ -90,11 +91,12 @@ Section fix_heap.
     have [l[v[m[[<-] Hsome]]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)"; first last.
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#Hv"; [done|naive_solver|]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
     iMod (alloc_rel_write with "Halloc Hσ_s Hσ_t Hv") as "[Halloc [Hσ_s Hσ_t]]"; [done|naive_solver|].
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id.
     iSplitR "Hsim".
     - iExists _. iFrame "Hgs". by iApply "Hclose".
@@ -119,11 +121,12 @@ Section fix_heap.
     have [l[v[[<-] Hsome]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)".
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#Hv"; [done|naive_solver|]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
     iMod (alloc_rel_write with "Halloc Hσ_s Hσ_t Hval") as "[Halloc [Hσ_s Hσ_t]]"; [done|naive_solver|].
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id. iExists _. iFrame "Hgs". by iApply "Hclose".
   Qed.
 
@@ -139,11 +142,12 @@ Section fix_heap.
     have [l[v[[<-] Hsome]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)"; first last.
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#Hv"; [done|naive_solver|]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
     iMod (alloc_rel_write with "Halloc Hσ_s Hσ_t Hval") as "[Halloc [Hσ_s Hσ_t]]"; [done|naive_solver|].
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id. iExists L. iFrame "Hgs". by iApply "Hclose".
   Qed.
 
@@ -159,11 +163,12 @@ Section fix_heap.
     have [l[v[[<-] Hsome]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)"; first last.
     iDestruct (alloc_rel_read true with "Halloc Hσ_s Hσ_t") as (????) "#Hv"; [done|naive_solver|]; simplify_eq.
-    iModIntro; iSplit; first by eauto with base_step.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
     iMod (alloc_rel_write with "Halloc Hσ_s Hσ_t Hv") as "[Halloc [Hσ_s Hσ_t]]"; [done|naive_solver|].
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame => /=. rewrite right_id.
     iSplitR "Hsim Hval".
     - iExists _. iFrame "Hgs". by iApply "Hclose".
@@ -188,10 +193,11 @@ Section fix_heap.
     have [m[?[[<-][[<-][?[??]]]]]]:= pool_safe_implies Hsafe ltac:(done).
     iPoseProof (heapbij_access with "Hinv Hbij") as "(% & Halloc & Hclose)"; first last.
     iMod (alloc_rel_free with "Halloc Hσ_s Hσ_t") as (??) "(Halloc & Hσ_s & Hσ_t)"; [done..|].
-    iModIntro; iSplit; first by eauto with base_step lia.
-    iIntros (e_t' efs σ_t') "%"; inv_base_step.
+    iModIntro; iSplitR. { iPureIntro. econstructor. eexists _, _, _. econstructor; eauto. }
+    iIntros (e_t' efs eo σ_t') "%"; inv_base_step.
+    iSplitR; eauto.
     iModIntro. iExists _, _, _.
-    iSplitR; first by eauto with base_step.
+    iSplitR. { iPureIntro. econstructor; eauto. }
     iFrame. iSplit; [|done]. iExists L. iFrame "Hgs". by iApply "Hclose".
   Qed.
 

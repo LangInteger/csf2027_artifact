@@ -65,6 +65,8 @@ Axiom after_external_det : ∀ f v v1 v2,
     after_external v2 f v →
     v1 = v2.
 
+Axiom after_external_total : ∀ f v, ∃ v', after_external v' f v.
+
 Definition non_pointer: val → Prop :=
   λ v, match v with
   | LitV (LitLoc _)  => False
@@ -73,7 +75,9 @@ Definition non_pointer: val → Prop :=
 
 Lemma non_pointer_det v:
   non_pointer v = True \/ non_pointer v = False.
-Admitted.
+Proof.
+  destruct v as [[l|b| | |loc|fn] | | |] ; simpl; auto.
+Qed.
 
 Inductive expr :=
   (* Values *)
@@ -860,83 +864,92 @@ Definition prog := gmap fname func.
 Notation "e1 ;; e2" := (Let BAnon e1%E e2%E)
   (at level 100, e2 at level 200,
    format "'[' '[hv' '[' e1 ']' ;;  ']' '/' e2 ']'") : expr_scope.
-Inductive base_step (P : prog) : expr → state → expr → state → list expr → Prop :=
+Inductive base_step (P : prog) : expr → state → expr → state → list expr → option ext_event → Prop :=
   | GlobalVarS n σ :
      n ∈ σ.(globals) →
-     base_step P (GlobalVar n) σ (Val $ LitV $ LitLoc $ global_loc n) σ []
+     base_step P (GlobalVar n) σ (Val $ LitV $ LitLoc $ global_loc n) σ [] None
   | PairS v1 v2 σ :
-     base_step P (Pair (Val v1) (Val v2)) σ (Val $ PairV v1 v2) σ []
+     base_step P (Pair (Val v1) (Val v2)) σ (Val $ PairV v1 v2) σ [] None
   | InjLS v σ :
-     base_step P (InjL $ Val v) σ (Val $ InjLV v) σ []
+     base_step P (InjL $ Val v) σ (Val $ InjLV v) σ [] None
   | InjRS v σ :
-     base_step P (InjR $ Val v) σ (Val $ InjRV v) σ []
+     base_step P (InjR $ Val v) σ (Val $ InjRV v) σ [] None
   | LetS x v1 e2 e' σ :
      e' = subst' x v1 e2 →
-     base_step P (Let x (Val $ v1) e2) σ e' σ []
+     base_step P (Let x (Val $ v1) e2) σ e' σ [] None
   | UnOpS op v v' σ :
      un_op_eval op v = Some v' →
-     base_step P (UnOp op (Val v)) σ (Val v') σ []
+     base_step P (UnOp op (Val v)) σ (Val v') σ [] None
   | BinOpS op v1 v2 v' σ :
      bin_op_eval op v1 v2 = Some v' →
-     base_step P (BinOp op (Val v1) (Val v2)) σ (Val v') σ []
+     base_step P (BinOp op (Val v1) (Val v2)) σ (Val v') σ [] None
   | IfTrueS e1 e2 σ :
-     base_step P (If (Val $ LitV $ LitBool true) e1 e2) σ e1 σ []
+     base_step P (If (Val $ LitV $ LitBool true) e1 e2) σ e1 σ [] None
   | IfFalseS e1 e2 σ :
-     base_step P (If (Val $ LitV $ LitBool false) e1 e2) σ e2 σ []
+     base_step P (If (Val $ LitV $ LitBool false) e1 e2) σ e2 σ [] None
   | WhileS e0 e1 σ :
-      base_step P (While e0 e1) σ (If e0 (e1 ;; While e0 e1) (Val $ LitV $ LitUnit)) σ []
+      base_step P (While e0 e1) σ (If e0 (e1 ;; While e0 e1) (Val $ LitV $ LitUnit)) σ [] None
   | FstS v1 v2 σ :
-     base_step P (Fst (Val $ PairV v1 v2)) σ (Val v1) σ []
+     base_step P (Fst (Val $ PairV v1 v2)) σ (Val v1) σ [] None
   | SndS v1 v2 σ :
-     base_step P (Snd (Val $ PairV v1 v2)) σ (Val v2) σ []
+     base_step P (Snd (Val $ PairV v1 v2)) σ (Val v2) σ [] None
   | MatchLS v x1 e1 x2 e2 e' σ :
       e' = subst' x1 v e1 →
-     base_step P (Match (Val $ InjLV v) x1 e1 x2 e2) σ e' σ []
+     base_step P (Match (Val $ InjLV v) x1 e1 x2 e2) σ e' σ [] None
   | MatchRS v x1 e1 x2 e2 e' σ :
       e' = subst' x2 v e2 →
-     base_step P (Match (Val $ InjRV v) x1 e1 x2 e2) σ e' σ []
+     base_step P (Match (Val $ InjRV v) x1 e1 x2 e2) σ e' σ [] None
   | ForkS e σ:
-     base_step P (Fork e) σ (Val $ LitV LitUnit) σ [e]
+     base_step P (Fork e) σ (Val $ LitV LitUnit) σ [e] None
   | AllocNS n v σ b :
      (0 < n)%Z →
      b ∉ σ.(used_dyn_blocks) →
      (∀ i, σ.(heap) !! (dyn_loc b +ₗ i) = None) →
      base_step P (AllocN (Val $ LitV $ LitInt n) (Val v)) σ
-               (Val $ LitV $ LitLoc (dyn_loc b)) (state_upd_used_dyn_blocks ({[b]} ∪.) (state_init_heap (dyn_loc b) n v σ)) []
+               (Val $ LitV $ LitLoc (dyn_loc b)) (state_upd_used_dyn_blocks ({[b]} ∪.) (state_init_heap (dyn_loc b) n v σ)) [] None
   | FreeNS l σ n :
      (0 < n)%Z →
      block_is_dyn l.(loc_block) →
      (* always need to deallocate the full block *)
      (∀ m, is_Some (σ.(heap) !! (l +ₗ m)) ↔ 0 ≤ m < n)%Z →
      base_step P (FreeN (Val $ LitV $ LitInt n) (Val $ LitV $ LitLoc l)) σ
-               (Val $ LitV LitUnit) (state_upd_heap (free_mem l (Z.to_nat n)) σ) []
+               (Val $ LitV LitUnit) (state_upd_heap (free_mem l (Z.to_nat n)) σ) [] None
   | LoadScS l v σ n :
      σ.(heap) !! l = Some (RSt n, v) →
-     base_step P (Load ScOrd (Val $ LitV $ LitLoc l)) σ (of_val v) σ []
+     base_step P (Load ScOrd (Val $ LitV $ LitLoc l)) σ (of_val v) σ [] None
   | StoreScS l v v' σ :
      σ.(heap) !! l = Some (RSt 0, v) →
      base_step P (Store ScOrd (Val $ LitV $ LitLoc l) (Val v')) σ
-               (Val $ LitV LitUnit) (state_upd_heap <[l:=(RSt 0, v')]> σ) []
+               (Val $ LitV LitUnit) (state_upd_heap <[l:=(RSt 0, v')]> σ) [] None
   | LoadNa1S l v σ n :
       σ.(heap) !! l = Some (RSt n, v) →
       base_step P (Load Na1Ord (Val $ LitV $ LitLoc l)) σ
-        (Load Na2Ord (Val $ LitV $ LitLoc l)) (state_upd_heap <[l := (RSt (S n), v)]> σ) []
+        (Load Na2Ord (Val $ LitV $ LitLoc l)) (state_upd_heap <[l := (RSt (S n), v)]> σ) [] None
   | LoadNa2S l v σ n :
       σ.(heap) !! l = Some (RSt (S n), v) →
       base_step P (Load Na2Ord (Val $ LitV $ LitLoc l)) σ
-                (of_val v) (state_upd_heap <[l := (RSt n, v)]> σ) []
+                (of_val v) (state_upd_heap <[l := (RSt n, v)]> σ) [] None
   | StoreNa1S l v v' σ :
       σ.(heap) !! l = Some (RSt 0, v) →
       base_step P (Store Na1Ord (Val $ LitV $ LitLoc l) (Val v')) σ
-                (Store Na2Ord (Val $ LitV $ LitLoc l) (Val v')) (state_upd_heap <[l:=(WSt, v)]> σ) []
+                (Store Na2Ord (Val $ LitV $ LitLoc l) (Val v')) (state_upd_heap <[l:=(WSt, v)]> σ) [] None
   | StoreNa2S l v v' σ :
       σ.(heap) !! l = Some (WSt, v) →
       base_step P (Store Na2Ord (Val $ LitV $ LitLoc l) (Val v')) σ
-                (Val $ LitV LitUnit) (state_upd_heap <[l:=(RSt 0, v')]> σ) []
-  | CallS f v σ e' :
+                (Val $ LitV LitUnit) (state_upd_heap <[l:=(RSt 0, v')]> σ) [] None
+  (* | CallS f v σ e' :
     ((∃ fn, P !! f = Some fn ∧ e' = apply_func fn v) ∨
     (P !! f = None ∧ ∃ v', after_external v' f v ∧ e' = Val v')) →
-    base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ e' σ [].
+    base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ e' σ []. *)
+  | CallKnownS f v σ fn e' :
+      P !! f = Some fn →
+      e' = apply_func fn v →
+      base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ e' σ [] None
+  | CallExternalS f v σ v' :
+      P !! f = None →
+      after_external v' f v →
+      base_step P (Call (Val $ LitV $ LitFn f) (Val v)) σ (Val v') σ []
+        (Some {| ee_fn := f; ee_arg := v; ee_ret := v' |}).
 
 
 Definition of_class (m : mixin_expr_class val) : expr :=
@@ -1024,15 +1037,15 @@ Proof.
   - done.
 Qed.
 
-Lemma val_base_stuck P e1 σ1 e2 σ2 efs : base_step P e1 σ1 e2 σ2 efs → to_val e1 = None.
+Lemma val_base_stuck P e1 σ1 e2 σ2 efs eo : base_step P e1 σ1 e2 σ2 efs eo → to_val e1 = None.
 Proof. destruct 1; naive_solver. Qed.
 
-Lemma base_ctx_step_val P Ki e σ1 e2 σ2 efs :
-  base_step P (fill_item Ki e) σ1 e2 σ2 efs → is_Some (to_val e).
+Lemma base_ctx_step_val P Ki e σ1 e2 σ2 efs eo :
+  base_step P (fill_item Ki e) σ1 e2 σ2 efs eo → is_Some (to_val e).
 Proof. revert e2. induction Ki; inversion_clear 1; simplify_option_eq; eauto. Qed.
 
-Lemma base_step_fill_val P Ki K e σ1 e2 σ2 efs:
-  base_step P (fill K (fill_item Ki e)) σ1 e2 σ2 efs → is_Some (to_val e).
+Lemma base_step_fill_val P Ki K e σ1 e2 σ2 efs eo:
+  base_step P (fill K (fill_item Ki e)) σ1 e2 σ2 efs eo → is_Some (to_val e).
 Proof.
   revert e Ki.
   induction K as [ | Ki' K IH]; simpl; intros e Ki.
@@ -1040,8 +1053,8 @@ Proof.
   - intros H. eapply IH in H. by eapply fill_item_val.
 Qed.
 
-Lemma head_ectx_step_no_val P K e σ1 e2 σ2 efs:
-  to_val e = None → base_step P (fill K e) σ1 e2 σ2 efs → K = empty_ectx.
+Lemma head_ectx_step_no_val P K e σ1 e2 σ2 efs eo:
+  to_val e = None → base_step P (fill K e) σ1 e2 σ2 efs eo → K = empty_ectx.
 Proof.
   intros Hnoval H.
   destruct K as [ | Ki K]; first reflexivity.
@@ -1062,16 +1075,16 @@ Lemma alloc_fresh P v n σ :
   heap_wf σ →
   base_step P (AllocN ((Val $ LitV $ LitInt $ n)) (Val v)) σ
             (Val $ LitV $ LitLoc l)
-            (state_upd_used_dyn_blocks ({[(fresh σ.(used_dyn_blocks))]} ∪.) (state_init_heap l n v σ)) [].
+            (state_upd_used_dyn_blocks ({[(fresh σ.(used_dyn_blocks))]} ∪.) (state_init_heap l n v σ)) [] None.
 Proof.
   intros l Hn Hwf. apply AllocNS; first done.
   - apply is_fresh.
   - move => i. apply eq_None_not_Some => -[? /Hwf]. apply is_fresh.
 Qed.
 
-Lemma fill_eq P σ1 σ2 e1 e1' e2 K K' efs:
+Lemma fill_eq P σ1 σ2 e1 e1' e2 K K' efs eo:
   to_val e1 = None →
-  base_step P e1' σ1 e2 σ2 efs →
+  base_step P e1' σ1 e2 σ2 efs eo →
   fill K e1 = fill K' e1' →
   ∃ K'', K' = ectx_compose K K''.
 Proof.
@@ -1278,20 +1291,16 @@ Proof.
   constructor.
   - apply to_of_class.
   - apply of_to_class.
-  - intros p v ???? H%val_base_stuck. cbn in H. congruence.
+  - intros p v ????? H%val_base_stuck. cbn in H. congruence.
   - intros p f v ????; split.
     + cbn. inversion 1; subst.
-      match goal with
-      | Hcall : _ |- _ =>
-          destruct Hcall as [[fn [Hpf Heq]] | [Hnone [v' [Hafter Heq]]]]
-      end.
-      * left. exists fn. subst. eauto.
+      * left. exists fn. eauto.
       * right. split; [done|]. exists v'. subst. eauto.
     + intros [Hknown | Hext].
-      * destruct Hknown as (fn & Hpf & -> & -> & ->). cbn.
-        econstructor. left. eexists. split; [done|done].
-      * destruct Hext as (Hnone & v' & Hafter & -> & -> & ->). cbn.
-        econstructor. right. split; [done|]. eexists. eauto.
+      * destruct Hknown as (fn & Hpf & -> & -> & -> & ->). cbn.
+        econstructor; eauto.
+      * destruct Hext as (Hnone & v' & Hafter & -> & -> & -> & ->). cbn.
+        econstructor; eauto.
   - eapply after_external_det.
   - eapply non_pointer_det.
   - eapply subst_map_empty.
@@ -1321,7 +1330,7 @@ Proof.
       rename select string into fn_name.
       rename select val into arg.
       enough (Some (fn_name, arg) = None) by congruence. by apply H.
-  - intros p K K' e1' e1_redex σ1 e2 σ2 efs H. destruct to_class as [ [] | ] eqn:Heq; first done.
+  - intros p K K' e1' e1_redex σ1 e2 σ2 efs eo H. destruct to_class as [ [] | ] eqn:Heq; first done.
     + intros _ Hstep.
       eapply fill_eq; [ | apply Hstep | apply H].
       rewrite <-(of_to_class _ _ Heq). reflexivity.
@@ -1331,6 +1340,8 @@ Proof.
     match goal with |- context[to_class ?e] => destruct (to_val e) eqn:Heq end.
     { right. eexists. by apply to_val_class. }
     left. by eapply head_ectx_step_no_val.
+  - intros ????????? H.
+    inversion H. repeat split; eauto.
 Qed.
 End simp_lang.
 
