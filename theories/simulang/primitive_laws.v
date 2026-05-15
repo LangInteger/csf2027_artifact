@@ -597,10 +597,10 @@ Lemma sim_call π e_t e_s v_t v_s fname Ψ :
     Call (f#fname) e_t ⪯{π} Call (f#fname) e_s [{ Ψ }].
 Proof.
   intros <-%of_to_val <-%of_to_val.
-  pose proof (after_external_total fname v_t) as Hextpre.
+  
+  (* pose proof (after_external_total fname v_t) as Hextpre. *)
   iIntros "H Hs". 
-  iApply (sim_lift_call with "[] H Hs").
-  { iPureIntro. exact Hextpre. }
+  iApply (sim_lift_call with "H Hs").
 Qed.
 (* Lemma sim_call π e_t e_s v_t v_s fname Ψ :
   to_val e_t = Some v_t →

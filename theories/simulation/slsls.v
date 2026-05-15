@@ -88,7 +88,6 @@ Section fix_lang.
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
         ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
-        ⌜external_pre f v_t⌝ ∗  
         ext_rel π v_t v_s ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
         (∀ v_t v_s, ext_rel π v_t v_s -∗ greatest_rec Φ π (fill K_t (of_val v_t)) (fill K_s' (of_val v_s)) ))
     )%I.
@@ -110,14 +109,14 @@ Section fix_lang.
       (* Solbaren daytoy ⌜None = None⌝ a paset ti goal *)
       { iSplitR "Hstay". - auto. - iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply "Hleast". }
       iSplitR; auto.
-      iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
+      iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5&H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5"; first by iApply "Hgreatest".
       iApply (big_sepL2_impl with "H6 []"); simpl.
       iIntros "!>" (?????). by iApply "Hgreatest".
-    + iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5 & H6)".
+    + iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5 )".
       iExists (f), (K_t), (v_t), (K_s'), (v_s), (σ_s'). iFrame.
-      iIntros (? ?) "H1". iApply "Hgreatest". by iApply "H6".
+      iIntros (? ?) "H1". iApply "Hgreatest". by iApply "H5".
   Qed.
 
   (* the strongest monotonicity lemma we can prove, allows for changing the post condition and recursive occurrences *)
@@ -134,16 +133,16 @@ Section fix_lang.
     + iRight; iLeft. iDestruct "Hstep" as "[Hred Hr]"; iFrame "Hred".
       iIntros (e_t' efs_t σ_t' eo) "Hstep". iMod ("Hr" with "Hstep") as "[-> [Hstay | Hstep]]"; iModIntro.
       { iSplitR; auto. iLeft. iDestruct "Hstay" as "[$ [$ H1]]". by iApply ("Hleast" with "HΦΨ H1"). }
-      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
+      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5&H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5 HΦΨ"; first by iApply ("Hgreatest" with "HΦΨ H5").
       iApply (big_sepL2_impl with "H6 []"); simpl.
       iIntros "!>" (?????) "Hg". iApply ("Hgreatest" with "[] Hg").
       by iIntros (??) "?".
-    + iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5&H6)".
+    + iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5)".
       iExists (f), (K_t), (v_t), (K_s'), (v_s), (σ_s'). iFrame.
-      iIntros (? ?) "H1". iApply ("Hgreatest" with "HΦΨ [H6 H1]").
-      by iApply "H6".
+      iIntros (? ?) "H1". iApply ("Hgreatest" with "HΦΨ [H5 H1]").
+      by iApply "H5".
   Qed.
 
   Instance sim_expr_inner_ne:
@@ -314,7 +313,6 @@ Section fix_lang.
       (∃ f K_t v_t K_s' v_s σ_s',
         ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
         ⌜steps_no_fork_and_extcall P_s e_s σ_s (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
-        ⌜external_pre f v_t⌝ ∗ 
         ext_rel π v_t v_s ∗ state_interp P_t σ_t P_s σ_s' (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
         (∀ v_t v_s, ext_rel π v_t v_s -∗ sim_expr Φ π (fill K_t (of_val v_t)) (fill K_s' (of_val v_s))))
     )%I.
@@ -442,14 +440,14 @@ Section fix_lang.
     + iModIntro; iRight; iLeft. iDestruct "Hstep" as "[Hred Hr]"; iFrame "Hred".
       iIntros (e_t' efs_t σ_t' eo) "Hstep". iMod ("Hr" with "Hstep") as "[-> [Hstay | Hstep]]"; iModIntro.
       { iSplitR; auto. iLeft. iDestruct "Hstay" as "[$ [$ H1]]". rewrite /F_ind. iApply ("H1" with "Hmon"). }
-      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5 & H6)".
+      iSplitR; auto. iRight. iDestruct "Hstep" as (e_s' e_s'' σ_s' σ_s'' efs_s) "(H1 & H2 & H4 & H5&H6)".
       iExists (e_s'), e_s'', σ_s', σ_s'', efs_s. iFrame.
       iSplitL "H5 Hmon"; first by rewrite /rec'; iLeft; iFrame.
       iApply (big_sepL2_impl with "H6").
       iIntros "!>" (?????) "?"; by iRight.
-    + iModIntro; iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5&H6)".
+    + iModIntro; iRight; iRight. iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s') "(H1& H2& H3& H4&H5)".
       iExists (f), (K_t), (v_t), (K_s'), (v_s), (σ_s'). iFrame.
-      iIntros (? ?) "H1". iLeft. iFrame. iApply ("H6" with "H1").
+      iIntros (? ?) "H1". iLeft. iFrame. iApply ("H5" with "H1").
   Qed.
 
   Lemma sim_expr_bupd_mono (Φ Φ' : expr_rel) π e_t e_s:
@@ -564,7 +562,7 @@ Section fix_lang.
           iSplit; first by iPureIntro; eauto using no_forks_trans, fill_no_forks.
           iApply (big_sepL2_impl with "Hforks"). clear.
           iIntros "!>" (π' e_t e_s ??) "H". rewrite length_insert. by iRight.
-      + iModIntro. iRight. iRight. iDestruct "Call" as (f K_t' v_t K_s'' v_s σ_s'' Hfill Hnf) "(Hextpre & HΩ & SI & Hsim)".
+      + iModIntro. iRight. iRight. iDestruct "Call" as (f K_t' v_t K_s'' v_s σ_s'' Hfill Hnf) "(HΩ & SI & Hsim)".
         iExists f, K_t', v_t, K_s'', v_s, σ_s''.
         rewrite list_insert_insert_eq. iFrame.
         iSplit; first by iPureIntro.
@@ -589,7 +587,7 @@ Section fix_lang.
         { iApply (big_sepL2_impl with "Hfrk").
           iIntros "!>" (?????) "?". iRight. by rewrite sim_expr_eq. }
     - iModIntro. iRight; iRight.
-      iDestruct "Hcall" as (f K_t' v_t K_s'' v_s σ_s') "(-> & % & Hextpre & Hval & Hstate & Hrec)".
+      iDestruct "Hcall" as (f K_t' v_t K_s'' v_s σ_s') "(-> & % & Hval & Hstate & Hrec)".
       iExists f, (comp_ectx K_t K_t'), v_t, (comp_ectx K_s K_s''), v_s, σ_s'.
       rewrite -!fill_comp. iFrame.
       iSplitR; first done.
@@ -677,7 +675,7 @@ Section fix_lang.
         iApply (big_sepL2_impl with "Hfrk").
         iIntros "!>" (?????) "?". by iRight.
     - iModIntro. iRight. iRight.
-      iDestruct "Hcall" as (f K_t' v_t K_s' v_s σ_s') "(-> & % & Hextpre & Hval & Hstate & Hrec')".
+      iDestruct "Hcall" as (f K_t' v_t K_s' v_s σ_s') "(-> & % & Hval & Hstate & Hrec')".
       iExists f, K_t', v_t, K_s', v_s, σ_s'.
       iFrame.
       repeat (iSplitR; first done).

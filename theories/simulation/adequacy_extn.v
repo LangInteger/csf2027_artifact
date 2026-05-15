@@ -186,7 +186,7 @@ Section meta_level_simulation.
         }
         {
           iDestruct "Call" as (f K_t_ v_t_ K_s' v_s_ σ_s_call) 
-              "(%Heq_et & %Hpt_f & %Hps_f & %Hnfs & %Heq_v & %Hextpre & Hsi & Hcont)".
+              "(%Heq_et & %Hpt_f & %Hps_f & %Hnfs & %Heq_v & Hsi & Hcont)".
           subst e_t. subst v_t_.
 
           eapply prim_step_call_inv in Hprim as
@@ -282,16 +282,22 @@ Section meta_level_simulation.
     + iDestruct "Step" as "[[%Hred _] | HCall]".
       { iModIntro. iPureIntro. by right. }
       { 
-        iDestruct "HCall" as (f K_t v_t0 K_s' v_s0 σ_s') "(%Heq & %Hpt & %Hps & %Hnfs & %Heqv & %Hextpre & Hsi & Hcont)".
-        destruct Hextpre as (vret_t & Haft).
+        iDestruct "HCall" as (f K_t v_t0 K_s' v_s0 σ_s') "(%Heq & %Hpt & %Hps & %Hnfs & %Heqv & Hsi & Hcont)".
+        (* destruct Hextpre as (vret_t & Haft). *)
         iModIntro. iPureIntro. right.
         unfold reducible.
+        eapply no_forks_pool_steps in Hnfs as (I & HHH & _); eauto.
+        eapply (pool_safe_call_in_prg) in Hsafe as [(fname & Hsomefunc) | (_ & (vret_t & Hafterext))].
+        - setoid_rewrite Hps in Hsomefunc. discriminate Hsomefunc.
+        -  
         eexists (fill K_t (of_val vret_t)), σ_t, ([] : list (expr Λ)),
                 (Some (ExtEvent f v_t0 vret_t)).
         rewrite Heq.
         eapply fill_prim_step.
         eapply base_prim_step.
         eapply call_base_step_intro_no_body; eauto.
+        - eauto.
+        - rewrite Heqv. apply list_lookup_insert_eq. eapply lookup_lt_Some. eauto.
       }
   Qed.
 

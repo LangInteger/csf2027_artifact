@@ -64,9 +64,7 @@ Axiom after_external_det : ∀ f v v1 v2,
     after_external v1 f v →
     after_external v2 f v →
     v1 = v2.
-
-Axiom after_external_total : ∀ f v, ∃ v', after_external v' f v.
-
+  
 Definition non_pointer: val → Prop :=
   λ v, match v with
   | LitV (LitLoc _)  => False

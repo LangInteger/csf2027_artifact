@@ -1,6 +1,6 @@
 From simuliris.simulation Require Import slsls lifting gen_log_rel.
 From simuliris.simulang Require Import proofmode tactics.
-From simuliris.simulang Require Import log_rel_structural wf gen_refl pure_refl behavior.
+From simuliris.simulang Require Import log_rel_structural wf gen_refl pure_refl behavior_extn.
 From simuliris.simulang.simple_inv Require Import inv.
 From iris.prelude Require Import options.
 

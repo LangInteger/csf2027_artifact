@@ -368,12 +368,13 @@ Section fix_sim.
 
   (** Call *)
   Lemma sim_lift_call Φ fn (v_t v_s : val Λ) π:
-    ⌜external_pre fn v_t⌝ -∗ 
+    (* ⌜external_pre fn v_t⌝ -∗  *)
     ext_rel π v_t v_s -∗
     (∀ v_t v_s, ext_rel π v_t v_s -∗ Φ (of_val v_t) (of_val v_s)) -∗
     (of_call fn v_t) ⪯{π} (of_call fn v_s) [{ Φ }].
   Proof.
-    iIntros "Hextpre Hom Hv".
+    (* iIntros "Hextpre Hom Hv". *)
+    iIntros "Hom Hv".
     rewrite sim_expr_unfold. iIntros (??????) "[? [% %]]". iModIntro. iRight; iRight.
     iExists fn, empty_ectx, v_t, empty_ectx, v_s, _.
     rewrite !fill_empty. iFrame.

@@ -192,27 +192,9 @@ Section beh.
       ∃ b_s, has_beh p_s [of_call main u] σ_s b_s ∧ beh_ext_ref b_t b_s.
 
   (** * [Classical] proof of equivalence of the two notions of behavior. *)
-  Lemma has_beh_ub p T σ tr:
-    has_beh p T σ (BehUndefined tr) ↔ pool_reach_stuck p T σ.
+  Lemma has_beh_ub p T σ:
+    (exists tr, has_beh p T σ (BehUndefined tr)) ↔ pool_reach_stuck p T σ.
   Proof.
-    split.
-    - remember (BehUndefined tr) as b. 
-      induction 1 as [| | |??????? IH|????????????? IH].
-      * exists T, σ, [], []. split; last done. constructor.
-      * done. * done.
-      * subst. specialize (IH eq_refl).
-        eapply pool_steps_reach_stuck; last done.
-        eapply pool_steps_single. done.
-      * destruct tr as [|ev' tr'].
-        + destruct b in Heqb.
-          -- discriminate Heqb.
-          -- discriminate Heqb.
-          -- simpl in Heqb. inversion Heqb.
-        + destruct b in Heqb.
-         -- discriminate Heqb.
-         -- discriminate Heqb.
-         -- admit.
-    - admit.
   Admitted.
 
   Lemma has_beh_div p T σ tr :

@@ -2,7 +2,7 @@ From iris Require Import bi.bi.
 From iris.proofmode Require Import proofmode.
 From simuliris.simulation Require Import slsls lifting.
 From simuliris.simulang Require Import lang notation tactics
-  proofmode log_rel_structural wf behavior.
+  proofmode log_rel_structural wf behavior_extn.
 From simuliris.simulang.simple_inv Require Export inv.
 From iris.prelude Require Import options.
 
