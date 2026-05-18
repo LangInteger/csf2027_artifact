@@ -181,9 +181,6 @@ Definition expr_class (Λ : language) := mixin_expr_class Λ.(val).
 (* A [Definition] throws off Coq's "old" ("tactic") unification engine *)
 Notation prog Λ := (mixin_prog Λ.(func)).
 
-Definition external_pre {Λ : language} (f : string) (v : val Λ) : Prop :=
-  ∃ vret, after_external vret f v.
-
 Definition to_val {Λ : language} (e : expr Λ) :=
   match to_class e with
   | Some (ExprVal v) => Some v
