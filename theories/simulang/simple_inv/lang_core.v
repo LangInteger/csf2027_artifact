@@ -698,10 +698,6 @@ Section specs.
       + exact (IH ex' e_fin eq_refl HT').
   Qed.
 
-  (** If [respecting_the_specs] holds and the expression reaches a value
-      via a finite sequence of [hl_prim_step]s, then [Q] holds at the final state.
-      Requires [R_relation_false_unique] to identify the R-related state with
-      the actual execution state (since [closed] gives [R_relation_refl]). *)
   Lemma respecting_the_specs_prim_steps_halted
     (p : prog) (uid : uobj_id) (Q : state -> Prop)
     (e : expr) (σ : state) (v : val) (σ' : state) :
@@ -780,111 +776,6 @@ Section specs.
     { intros q HP. simpl in HP. exists 1%Qp. split; [exact HP | done]. }
     rewrite Ht in Ht_lookup. injection Ht_lookup as <- <-.
     iApply gen_val_rel_obs. iExact "Hval_rel".
-  Qed.
-
-  (** Main theorem: preservation of respecting_the_specs.
-      
-      We instantiate [preservation_of_respecting_the_specs_gen] with an
-      invariant that tracks the simulation between target and source.
-      The invariant must ensure:
-      - closed is maintained (for R_relation reflexivity)
-      - Q_t holds when halted (connecting to source via prog_ref convergence)
-      - The invariant is preserved by steps and external calls
-      
-      The halted case requires embedding single-thread halting into
-      whole-program convergence (pool_steps reaching a value), then using
-      prog_ref to find a matching source convergence, and finally using
-      the source's respecting_the_specs to derive Q_s.
-
-      The [source_halting_gives_Q] assumption is the soundness of
-      [respecting_the_specs]: if the source converges, Q_s holds at the
-      final state. This can be derived from [log_rel e_s e_t] via
-      [msim_return] if Q_s is expressible as an Iris proposition derivable
-      from [state_interp] at convergence. See [convergence_postcondition]
-      below for the Iris-level version of this connection. *)
-
-  (** Iris-level postcondition transfer lemma.
-      
-      Given [log_rel e_s e_t] (source refines target), if the source
-      converges and the Iris state at convergence implies Q_s (as a pure
-      proposition), then Q_s holds at the source's final state.
-      
-      This lemma bridges the Iris-level simulation (which maintains
-      [state_interp] as an invariant) to the pure postcondition Q_s.
-      
-      Usage: instantiate [Q_s_from_state_interp] with a proof that
-      [state_interp p_t σ_t' p_s σ_s' T_s' ⊢ ⌜Q_s σ_s'⌝] for any
-      convergent states. This holds when Q_s only depends on values
-      tracked by the heap bijection (e.g., global variable values). *)
-  (** Helper: convergence with state_interp for the simulang/simple_inv setting.
-      Proved by inlining the msim_return argument, avoiding any reference to
-      prog_ref (which is coinductive and causes OOM when elaborated). *)
-  Lemma slsls_conv_simulang
-      (p_s p_t : prog)
-      (Hsat : isat
-          ((∀ σ_s' σ_t' : state,
-            ⌜init_state σ_s' σ_t'⌝ -∗
-            |==> ∃ (simG : simulirisGS (iPropI Σ) simp_lang),
-              prog_rel p_s p_t ∗
-              state_interp p_s σ_s' p_t σ_t' [language.of_call "main" #()] ∗
-              progs_are p_s p_t ∗
-              ext_rel 0 #() #() ∗
-              ∀ v_s' v_t' : val, ext_rel 0 v_s' v_t' -∗ ⌜obs_val v_s' v_t'⌝)%I))
-      (Hmain : p_t !! "main" ≠ None) :
-      ∀ σ_s σ_t, init_state σ_s σ_t →
-      safe p_t (language.of_call "main" #()) σ_t →
-      ∀ v_s T_s σ_s_final J_s t_s,
-        pool_steps p_s [language.of_call "main" #()] σ_s J_s
-          (language.of_val v_s :: T_s) σ_s_final t_s →
-        ∃ v_t T_t σ_t_final J_t t_t,
-          pool_steps p_t [language.of_call "main" #()] σ_t J_t
-            (language.of_val v_t :: T_t) σ_t_final t_t ∧
-          obs_val v_s v_t ∧
-          TraceRel t_s t_t ∧
-          ∃ (simG : simulirisGS (iPropI Σ) simp_lang) (T_t' : list expr),
-            isat (state_interp p_s σ_s_final p_t σ_t_final T_t' ∗
-                  ext_rel 0 v_s v_t).
-  Proof.
-    intros σ_s σ_t HI Hsafe v_s T_s σ_s_final J_s t_s Hsteps.
-    (* Inline the msim_return proof, avoiding prog_ref entirely. *)
-    eapply (safe_call_in_prg p_t empty_ectx _ _ _ "main") in Hsafe as Hlook;
-      last (rewrite fill_empty; constructor).
-    destruct Hlook as [Hlookexists | (Hnone & _)]; last first.
-    { exfalso. apply Hmain. exact Hnone. }
-    destruct Hlookexists as (fn_t & Hlook).
-    eapply (sat_forall _ σ_s) in Hsat.
-    eapply (sat_forall _ σ_t) in Hsat.
-    eapply sat_wand in Hsat; [| by iPureIntro].
-    eapply sat_bupd in Hsat.
-    eapply sat_exists in Hsat as [simG Hsat].
-    assert (Hmsim : msim (sat:=sat_frame (sat:=isat)
-                            (∀ v_s' v_t' : val, ext_rel 0 v_s' v_t' -∗ ⌜obs_val v_s' v_t'⌝))
-                      p_s p_t [language.of_call "main" #()] σ_s
-                           [language.of_call "main" #()] σ_t ∅).
-    { rewrite /msim /sat_frame. eapply sat_mono, Hsat.
-      iIntros "(Hloc & SI & Hprogs & Hunit & $)". iFrame.
-      iSplit; first by iPureIntro; intros ??; set_solver.
-      simpl. iSplit; last done.
-      iApply (open_to_closed_call with "Hloc Hprogs Hunit"); eauto. }
-    eapply (msim_return (sat:=sat_frame (sat:=isat) _)) in Hmsim
-      as (T_t & σ_t_final & J_t & U & t_t & Hsteps_t & Htracerel & _ & Hvals);
-      [| exact Hsafe | exact Hsteps].
-    destruct (Hvals 0 v_s) as (v_t & Hlook_t & Hsat'); first done.
-    destruct T_t as [|? T_t]; first done.
-    simpl in Hlook_t. injection Hlook_t as [= ->].
-    exists v_t, T_t, σ_t_final, J_t, t_t.
-    split; first done.
-    rewrite /sat_frame in Hsat'.
-    assert (Hobs : obs_val v_s v_t).
-    { eapply sat_elim, sat_mono, Hsat'.
-      iIntros "(H1 & _ & H3)". by iApply "H1". }
-    split; first done.
-    split; first done.
-    exists simG.
-    (* T_t' from msim_return is the source pool in msim = p_t's pool *)
-    eexists.
-    eapply sat_mono, Hsat'.
-    iIntros "(_ & HSI & Hext)". iFrame.
   Qed.
 
   (** Target-first version: takes target convergence as input, gives source
@@ -976,69 +867,6 @@ Section specs.
     iApply ("Hglobs" $! σ_t_final σ_s_final _ with "HSI"); auto.
   Qed.
 
-  (** Helper lemma: build the satisfiability condition for slsls_conv_simulang.
-      Extracted as a standalone lemma to avoid typeclass instance shadowing. *)
-  Lemma build_sat_input_for_conv
-    (e_s e_t : expr) (x : string) (p : prog) :
-    map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p →
-    free_vars e_s = ∅ →
-    free_vars e_t = ∅ →
-    "main" ∉ dom p →
-    free_vars e_s ∪ free_vars e_t ⊆ {[x]} →
-    (∀ `{!simpleGS Σ}, ⊢ log_rel e_s e_t) →
-    isat ((∀ σ_s' σ_t' : state,
-        ⌜init_state σ_s' σ_t'⌝ -∗
-        |==> ∃ (simG : simulirisGS (iPropI Σ) simp_lang),
-          prog_rel (<["main":=(x, e_s)]> p) (<["main":=(x, e_t)]> p) ∗
-          state_interp (<["main":=(x, e_s)]> p) σ_s' (<["main":=(x, e_t)]> p) σ_t' [language.of_call "main" #()] ∗
-          progs_are (<["main":=(x, e_s)]> p) (<["main":=(x, e_t)]> p) ∗
-          ext_rel 0 #() #() ∗
-          ∀ v_s' v_t' : val, ext_rel 0 v_s' v_t' -∗ ⌜obs_val v_s' v_t'⌝)%I).
-  Proof using All.
-    intros HP_wf Hclosed_es Hclosed_et Hmain HE_free_x HLog_rel_st.
-    eapply isat_intro.
-    iIntros "%σ_s' %σ_t' (%gs' & %Hgs'_wf & -> & ->)".
-    iMod (sheap_init (<["main":=(x, e_s)]> p) gs' (<["main":=(x, e_t)]> p) gs') as (HsheapGS) "Hinit".
-    iMod (heapbij_init (λ _ _ q, q = Some 1%Qp)) as (HbijGS) "Hbij".
-    set (HsimpleGS := SimpleGS Σ HsheapGS HbijGS).
-    iSpecialize ("Hinit" $! (@simple_inv Σ HsimpleGS)).
-    iDestruct "Hinit" as
-      "(Hstate & Hp_s & Hmt_s & Hp_t & Hmt_t & Hgs_t & Hgs_s & Hprogs_are)".
-    iPoseProof (big_sepM_intro (λ _ v, val_rel v v)%I gs' with "[]") as "#Hvs".
-    { iIntros "!>" (k v Hkv). iApply val_wf_sound. by eapply Hgs'_wf. }
-    iMod (heapbij_insert_globals with "Hbij [Hmt_s Hmt_t] Hvs") as (L') "[Hbij #Hls]".
-    { done. }
-    { rewrite !big_sepM_sep. iFrame. }
-    iPoseProof (prog_rel_refl_insert p "main" (x, e_s) (x, e_t) with "[] [] []") as "Hprog".
-    { iModIntro. iApply log_rel_func; first done.
-      iApply (HLog_rel_st HsimpleGS). }
-    { iIntros "!# %f %fn %Hfn". destruct fn as [arg body].
-      destruct (HP_wf _ _ Hfn) as [Hfn_wf Hfn_vars].
-      iApply log_rel_func; first set_solver. iApply log_rel_refl. done. }
-    { iIntros "!# %f %Hfn_none".
-      iIntros (v_t0 v_s0 π) "Hrel".
-      iIntros (vret_s) "%Hafters".
-      iExists vret_s. iSplit.
-      - specialize (ext_rel_value_eq π v_t0 v_s0) as Hextrel_eq.
-        iDestruct Hextrel_eq as "Hextrel_eq".
-        iSpecialize ("Hextrel_eq" with "Hrel").
-        iDestruct "Hextrel_eq" as "%Hextrel_eq1".
-        rewrite Hextrel_eq1. iPureIntro. assumption.
-      - specialize (ext_rel_refl π vret_s) as Hextrel_refl.
-        iDestruct Hextrel_refl as "Hextrel_refl".
-        iApply "Hextrel_refl". }
-    iModIntro. iExists sheapGS_simulirisGS.
-    iFrame "Hprog Hprogs_are".
-    iSplitL "Hstate Hbij Hgs_s Hgs_t".
-    - iApply "Hstate". iExists L'. iFrame "Hbij".
-      iExists (dom gs'), (dom gs'). iFrame "Hgs_s Hgs_t".
-      iSplit; [iPureIntro; set_solver|]. iExact "Hls".
-    - iSplit.
-      + simpl. iPureIntro. reflexivity.
-      + iIntros (v_s' v_t') "Hext".
-        iApply gen_val_rel_obs. iExact "Hext".
-  Qed.
-
   (** Target-first version of build_sat_input_for_conv. *)
   Lemma build_sat_input_for_conv_target_first
     (e_s e_t : expr) (x : string) (p : prog) :
@@ -1117,107 +945,9 @@ Section specs.
                     with "HSI").
   Qed.
 
-  Lemma convergence_postcondition
-    (e_s e_t : expr) (x : string) (p : prog)
-    (σ_s σ_t : state) (Q_s : state → Prop) :
-    (∀ `{!simpleGS Σ}, ⊢ log_rel e_s e_t) →
-    map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p →
-    free_vars e_s = ∅ →
-    free_vars e_t = ∅ →
-    "main" ∉ dom p →
-    init_state σ_t σ_s →
-    safe (<["main":=(x, e_t)]> p) (language.of_call "main" #()) σ_t →
-    (* Q_s is derivable from the Iris state at convergence.
-       Uses simulirisGS (not simpleGS) since that is what adequacy returns.
-       Note: state_interp p_s σ_s' p_t σ_t' — source first, target second.
-       This matches slsls_conv_simulang called with p_s as first arg. *)
-    (∀ (simG : simulirisGS (iPropI Σ) simp_lang) (σ_s' σ_t' : state) (T_t' : list expr),
-       state_interp (<["main":=(x, e_s)]> p) σ_s' (<["main":=(x, e_t)]> p) σ_t' T_t' ⊢
-       ⌜Q_s σ_s'⌝) →
-    (* source converges → Q_s holds *)
-    ∀ v_s T_s σ_s_final J_s t_s,
-      pool_steps (<["main":=(x, e_s)]> p) [language.of_call "main" #()] σ_s J_s
-        (language.of_val v_s :: T_s) σ_s_final t_s →
-      Q_s σ_s_final.
-  Proof using All.
-    intros HLog_rel_st HP_wf Hclosed_es Hclosed_et Hmain HInit_state HP_safe_t HQ_from_SI.
-    intros v_s T_s σ_s_final J_s t_s Hreach_s.
-    assert (HE_free_x : free_vars e_s ∪ free_vars e_t ⊆ {[x]}).
-    { rewrite Hclosed_es Hclosed_et. set_solver. }
-    set (p_s := (<["main":=(x, e_s)]> p)).
-    set (p_t := (<["main":=(x, e_t)]> p)).
-    destruct HInit_state as (gs & Hgs_wf & Hσt & Hσs).
-    assert (HInit_sym : init_state σ_s σ_t).
-    { exists gs. split; [exact Hgs_wf|]. split; [exact Hσs|exact Hσt]. }
-    assert (Hsat_input : isat
-        ((∀ σ_s' σ_t' : state,
-          ⌜init_state σ_s' σ_t'⌝ -∗
-          |==> ∃ (simG : simulirisGS (iPropI Σ) simp_lang),
-            prog_rel p_s p_t ∗
-            state_interp p_s σ_s' p_t σ_t' [language.of_call "main" #()] ∗
-            progs_are p_s p_t ∗
-            ext_rel 0 #() #() ∗
-            ∀ v_s' v_t' : val, ext_rel 0 v_s' v_t' -∗ ⌜obs_val v_s' v_t'⌝)%I)).
-    { (* Follow prog_rel_adequacy / simplang_adequacy construction *)
-      eapply isat_intro.
-      iIntros "%σ_s' %σ_t' (%gs' & %Hgs'_wf & -> & ->)".
-      iMod (sheap_init p_s gs' p_t gs') as (HsheapGS) "Hinit".
-      iMod (heapbij_init (λ _ _ q, q = Some 1%Qp)) as (HbijGS) "Hbij".
-      set (HsimpleGS := SimpleGS Σ HsheapGS HbijGS).
-      iSpecialize ("Hinit" $! (@simple_inv Σ HsimpleGS)).
-      iDestruct "Hinit" as
-        "(Hstate & Hp_s & Hmt_s & Hp_t & Hmt_t & Hgs_t & Hgs_s & Hprogs_are)".
-      (* Build val_rel for globals *)
-      iPoseProof (big_sepM_intro (λ _ v, val_rel v v)%I gs' with "[]") as "#Hvs".
-      { iIntros "!>" (k v Hkv). iApply val_wf_sound. by eapply Hgs'_wf. }
-      (* Insert globals into bijection *)
-      iMod (heapbij_insert_globals with "Hbij [Hmt_s Hmt_t] Hvs") as (L') "[Hbij #Hls]".
-      { done. }
-      { rewrite !big_sepM_sep. iFrame. }
-      (* Build prog_rel using prog_rel_refl_insert *)
-      iPoseProof (prog_rel_refl_insert p "main" (x, e_s) (x, e_t) with "[] [] []") as "Hprog".
-      { iModIntro. iApply log_rel_func; first done.
-        iApply (HLog_rel_st HsimpleGS). }
-      { iIntros "!# %f %fn %Hfn". destruct fn as [arg body].
-        destruct (HP_wf _ _ Hfn) as [Hfn_wf Hfn_vars].
-        iApply log_rel_func; first set_solver. iApply log_rel_refl. done. }
-      { iIntros "!# %f %Hfn_none".
-        iIntros (v_t0 v_s0 π) "Hrel".
-        iIntros (vret_s) "%Hafters".
-        iExists vret_s. iSplit.
-        - specialize (ext_rel_value_eq π v_t0 v_s0) as Hextrel_eq.
-          iDestruct Hextrel_eq as "Hextrel_eq".
-          iSpecialize ("Hextrel_eq" with "Hrel").
-          iDestruct "Hextrel_eq" as "%Hextrel_eq1".
-          rewrite Hextrel_eq1. iPureIntro. assumption.
-        - specialize (ext_rel_refl π vret_s) as Hextrel_refl.
-          iDestruct Hextrel_refl as "Hextrel_refl".
-          iApply "Hextrel_refl". }
-      iModIntro. iExists sheapGS_simulirisGS.
-      iFrame "Hprog Hprogs_are".
-      iSplitL "Hstate Hbij Hgs_s Hgs_t".
-      - iApply "Hstate". iExists L'. iFrame "Hbij".
-        iExists (dom gs'), (dom gs'). iFrame "Hgs_s Hgs_t".
-        iSplit; [iPureIntro; set_solver|]. iExact "Hls".
-      - iSplit.
-        + simpl. iPureIntro. reflexivity.
-        + iIntros (v_s' v_t') "Hext".
-          iApply gen_val_rel_obs. iExact "Hext".
-    }
-    assert (Hmain_t : p_t !! "main" ≠ None).
-    { rewrite /p_t lookup_insert. discriminate. }
-    destruct (slsls_conv_simulang p_s p_t Hsat_input Hmain_t
-                σ_s σ_t HInit_sym HP_safe_t v_s T_s σ_s_final J_s t_s Hreach_s)
-      as (v_t & T_t & σ_t_final & J_t & t_t & _ & _ & _ & simG & T_t' & Hsat_fin).
-    eapply sat_elim, sat_mono, Hsat_fin.
-    iIntros "(HSI & _)".
-    iApply (HQ_from_SI simG). iExact "HSI".
-  Qed.
-
   Lemma preservation_of_respecting_the_specs :
   forall e_s e_t,
-    (∀ `{!simpleGS Σ}, ⊢ log_rel e_t e_s)   (* for safety: target refines source *)
-    -> (∀ `{!simpleGS Σ}, ⊢ log_rel e_s e_t)   (* for equivalence at convergence *)
+    (∀ `{!simpleGS Σ}, ⊢ log_rel e_t e_s) 
     -> forall p uid σ_s σ_t x Q_s Q_t,
       map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p
       -> safe (<["main":=(x, e_s)]> p) (language.of_call "main" #()) σ_s
@@ -1246,7 +976,7 @@ Section specs.
       -> respecting_the_specs (<["main":=(x, e_s)]> p) uid e_s σ_s Q_s
       -> respecting_the_specs (<["main":=(x, e_t)]> p) uid e_t σ_t Q_t.
   Proof using All.
-    intros e_s e_t HLog_rel_ts HLog_rel_st p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
+    intros e_s e_t HLog_rel_ts p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
            Hclosed_et Hclosed_es Hmain_fresh HInit_state HQt Hclosed_init
            closed_preserved_by_step Hno_fork Hno_fork_t Hrfu Hno_casm
            HResp_s.
@@ -1272,12 +1002,6 @@ Section specs.
     { unfold apply_func. simpl. apply subst_free_vars.
       rewrite Hclosed_et. set_solver. }
 
-    (* Q_s holds when source converges: derived from HResp_s.
-       respecting_the_specs guarantees Q_s at halting. When the source converges
-       (pool_steps reaches a value), the main thread has halted.
-       For a single-threaded no-fork execution, pool_steps = sequence of prim_steps.
-       Each prim_step maintains respecting_the_specs (by the first conjunct).
-       At halting, Q_s holds (by the second conjunct). *)
     assert (source_halting_gives_Q :
       forall v_s T_s σ_s_final J_s t_s,
         pool_steps p_s [language.of_call "main" #()] σ_s J_s
@@ -1483,7 +1207,6 @@ Section specs.
   Lemma preservation_of_respecting_the_specs_prefix :
   forall e_s e_t,
     (∀ `{!simpleGS Σ}, ⊢ log_rel e_t e_s)
-    -> (∀ `{!simpleGS Σ}, ⊢ log_rel e_s e_t)
     -> forall p uid σ_s σ_t x Q_s Q_t,
       map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p
       -> safe (<["main":=(x, e_s)]> p) (language.of_call "main" #()) σ_s
@@ -1508,7 +1231,7 @@ Section specs.
       -> respecting_the_specs_prefix (<["main":=(x, e_s)]> p) uid e_s σ_s Q_s
       -> respecting_the_specs_prefix (<["main":=(x, e_t)]> p) uid e_t σ_t Q_t.
   Proof using All.
-    intros e_s e_t HLog_rel_ts HLog_rel_st p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
+    intros e_s e_t HLog_rel_ts p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
            Hclosed_et Hclosed_es Hmain HInit_state HQt Hclosed
            Hcps Hno_fork Hno_fork_t Hrfu Hno_casm HResp_s.
     apply respecting_implies_prefix; [exact Hrfu|].
