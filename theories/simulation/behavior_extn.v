@@ -197,10 +197,50 @@ Section beh.
   Proof.
   Admitted. *)
 
-  Lemma has_beh_ub p T σ tr:
-    has_beh p T σ (BehUndefined tr) ↔ pool_reach_stuck p T σ.
+  Lemma has_beh_ub p T σ:
+    (∃ tr, has_beh p T σ (BehUndefined tr)) ↔ pool_reach_stuck p T σ.
   Proof.
-  Admitted.
+    split.
+    - intros (tr & Hb0).
+      remember (BehUndefined tr) as b eqn:Heqb.
+      revert tr Heqb.
+      induction Hb0 as
+        [T0 σ0 Hstuck
+        |T0 σ0 Hdiv
+        |v0 T0 σ0
+        |T0 σ0 i T1 σ1 b1 Hb1 IHb1 Hstep_none
+        |T0 σ0 i K e fn arg ret T1 b1 eo Hbnd -> Hb1 IHb1 Hstep_some];
+        intros tr Heqb; try discriminate.
+      + exists T0, σ0, [], []. split; [constructor | exact Hstuck].
+      + specialize (IHb1 _ Heqb) as (T' & σ' & I' & t' & Hsteps & Hstuck).
+        exists T', σ', (i :: I'), t'.
+        split; [eapply pool_steps_step_none; eassumption | exact Hstuck].
+      + destruct b1; simpl in Heqb; try discriminate.
+        inversion Heqb; subst.
+        specialize (IHb1 _ eq_refl) as (T' & σ' & I' & t' & Hsteps & Hstuck).
+        exists T', σ', (i :: I'), (eo :: t').
+        split; [eapply pool_steps_step_some; [exact Hstep_some | exact Hsteps] | exact Hstuck].
+    - intros (T' & σ' & I' & t' & Hsteps & Hstuck).
+      induction Hsteps as
+        [T0 σ0 | T0 T1 T2 σ0 σ1 σ2 i I' eo t Hstep Hsteps IHsteps].
+      + exists []. constructor. exact Hstuck.
+      + specialize IHsteps as (tr0 & Hb0); [exact Hstuck|].
+        destruct eo as [ev|].
+        * destruct (pool_step_some_inv_hasbeh p T0 σ0 i T1 σ1 ev Hstep)
+            as (K & e & Hlook & Hcall & Hnone & Hafter & HT1 & Hσ1).
+          subst T1. subst σ1.
+          exists (ev :: tr0).
+          change (has_beh p T0 σ0 (beh_ext_prepend ev (BehUndefined tr0))).
+          eapply HasBehExt with (i:=i) (K:=K) (e:=e)
+                                (fn:=ee_fn ev) (arg:=ee_arg ev) (ret:=ee_ret ev)
+                                (T':=<[i := fill K (of_val (ee_ret ev))]> T0)
+                                (b:=BehUndefined tr0) (eo:=ev).
+          -- repeat split; eauto.
+          -- reflexivity.
+          -- exact Hb0.
+          -- exact Hstep.
+        * exists tr0. eapply HasBehStep; eauto.
+  Qed.
 
   Lemma has_beh_div p T σ tr :
     has_beh p T σ (BehDiverge tr) ↔ fair_div p T σ.
@@ -265,8 +305,8 @@ Section beh.
   Proof.
     intros HB σ_t σ_s b_t HI Ht. destruct b_t.
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
-      { exists (BehUndefined tr). split; last by constructor.
-        apply has_beh_ub. done. }
+      { destruct (proj2 (has_beh_ub p_s [of_call main u] σ_s) HUB) as (tr' & Hub').
+        exists (BehUndefined tr'). split; [exact Hub' | constructor]. }
       apply not_pool_reach_stuck_pool_safe in HnoUB as Hsafe'.
       specialize (HB _ _ HI Hsafe'). destruct HB as (Hdiv & Hret & Hsafe).
       apply has_beh_ret in Ht as (T_t' & σ_t' & J_t & Hsteps_t).
@@ -275,21 +315,20 @@ Section beh.
       + apply has_beh_ret. pose proof (trace_rel_eq _ _ Htrace) as ->. eauto.
       + constructor; eauto. apply trace_rel_reflexive.
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
-      { exists (BehUndefined tr). split; last by constructor.
-        apply has_beh_ub. done. }
+      { destruct (proj2 (has_beh_ub p_s [of_call main u] σ_s) HUB) as (tr' & Hub').
+        exists (BehUndefined tr'). split; [exact Hub' | constructor]. }
       apply not_pool_reach_stuck_pool_safe in HnoUB as Hsafe'.
       specialize (HB _ _ HI Hsafe'). destruct HB as (Hdiv & Hret & Hsafe).
       exists (BehDiverge tr). split.
       + apply has_beh_div. apply Hdiv. apply has_beh_div with (p:=p_t) (T:=[of_call main u]) (σ:=σ_t) (tr:=tr). done.
       + constructor. apply trace_rel_reflexive. 
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
-      { exists (BehUndefined tr). split; last by constructor.
-        apply has_beh_ub. done. }
+      { destruct (proj2 (has_beh_ub p_s [of_call main u] σ_s) HUB) as (tr' & Hub').
+        exists (BehUndefined tr'). split; [exact Hub' | constructor]. }
       apply not_pool_reach_stuck_pool_safe in HnoUB as Hsafe'.
       specialize (HB _ _ HI Hsafe'). destruct HB as (Hdiv & Hret & Hsafe).
-      exfalso. apply has_beh_ub in Ht.
-      eapply pool_reach_stuck_not_safe. 
-      + apply Ht. 
+      exfalso. eapply pool_reach_stuck_not_safe.
+      + apply (proj1 (has_beh_ub p_t [of_call main u] σ_t)). exists tr. exact Ht.
       + done.
   Qed.
 
@@ -301,27 +340,31 @@ Section beh.
     - intros Hdiv.
       destruct (HB _ _ (BehDiverge []) HI) as (b_s & Hbeh_s & Hrel).
       { apply has_beh_div. eauto. }
-      inversion Hrel.
+      inversion Hrel; subst.
       + apply has_beh_div with (p:=p_s) (T:=[of_call main u]) (σ:=σ_s) (tr:=[]).
         pose proof (trace_rel_empty _ H0) as Hempty; subst. done.
-      + assert (HnoUB : ¬ has_beh p_s [of_call main u] σ_s (BehUndefined tr_s)).
+      + exfalso. 
+        assert (HnoUB : ¬ (∃ tr, has_beh p_s [of_call main u] σ_s (BehUndefined tr))).
         { intros ?%has_beh_ub%pool_reach_stuck_not_safe. done. } 
-        subst. apply HnoUB in Hbeh_s. contradiction.
+        apply HnoUB. eauto.
     - intros v_t T_t σ_t' J_t t Hsteps.
       destruct (HB _ _ (BehReturn v_t t) HI) as (b_s & Hbeh_s & Hrel).
       { apply has_beh_ret. eauto. }
       inversion Hrel; simplify_eq.
       + apply has_beh_ret in Hbeh_s. naive_solver.
-      + assert (HnoUB : ¬ has_beh p_s [of_call main u] σ_s (BehUndefined tr_s)).
+      + assert (HnoUB : ¬ (∃ tr, has_beh p_s [of_call main u] σ_s (BehUndefined tr))).
         { intros ?%has_beh_ub%pool_reach_stuck_not_safe. done. } 
-        subst. apply HnoUB in Hbeh_s. contradiction.
+        exfalso. apply HnoUB. eauto.
     - destruct (classic (safe p_t (of_call main u) σ_t)) as [ | Hnsafe]; first done.
-      destruct (HB _ _ (BehUndefined []) HI) as (b_s & Hbeh_s & Hrel).
-      { apply has_beh_ub. apply NNPP. intros Hnreach%not_pool_reach_stuck_pool_safe. done. }
+      assert (Hreach : pool_reach_stuck p_t [of_call main u] σ_t).
+      { apply NNPP. intros Hnreach%not_pool_reach_stuck_pool_safe. done. }
+      destruct (proj2 (has_beh_ub p_t [of_call main u] σ_t) Hreach) as (tr_t & Hbt).
+      destruct (HB _ _ (BehUndefined tr_t) HI) as (b_s & Hbeh_s & Hrel).
+      { exact Hbt. }
       inversion Hrel; simplify_eq. 
-      assert (HnoUB : ¬ has_beh p_s [of_call main u] σ_s (BehUndefined tr_s)).
+      assert (HnoUB : ¬ (∃ tr, has_beh p_s [of_call main u] σ_s (BehUndefined tr))).
         { intros ?%has_beh_ub%pool_reach_stuck_not_safe. done. } 
-      done.
+      exfalso. apply HnoUB. eauto.
   Qed.
 
 
