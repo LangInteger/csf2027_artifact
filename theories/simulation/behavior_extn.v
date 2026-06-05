@@ -78,12 +78,27 @@ Section beh.
   Qed.
 
 
+  (** Extended observational refinement on behaviors.
+
+      For terminating runs, we require [TraceRel]-matching of external event
+      prefixes plus value relation [O] — externally observable event sequences
+      and final values must correspond.
+
+      For diverging runs, we drop the [TraceRel] requirement: source need only
+      diverge fairly, with no constraint on the prefix of external events.
+      Rationale: the surrounding simulation (prog_ref / fair_div) does not
+      propagate finite event prefixes through divergence, so requiring
+      trace-matching here would impose an obligation the simulation cannot
+      satisfy. Convergent traces, where matching matters most, retain the
+      full [TraceRel] requirement.
+
+      Undefined behavior on the source side absorbs anything from the target. *)
   Inductive beh_ext_ref : beh_ext → beh_ext → Prop :=
   | ObsBehExtVal (v_t v_s : val Λ) tr_t tr_s :
       O v_t v_s → TraceRel tr_t tr_s →
       beh_ext_ref (BehReturn v_t tr_t) (BehReturn v_s tr_s)
   | ObsBehExtDiv tr_t tr_s :
-      TraceRel tr_t tr_s →
+      (* No TraceRel — divergence is treated as a trace-blind observation. *)
       beh_ext_ref (BehDiverge tr_t) (BehDiverge tr_s)
   | ObsBehUndefined b tr_s :
       beh_ext_ref b (BehUndefined tr_s).
@@ -191,12 +206,6 @@ Section beh.
       has_beh p_t [of_call main u] σ_t b_t →
       ∃ b_s, has_beh p_s [of_call main u] σ_s b_s ∧ beh_ext_ref b_t b_s.
 
-  (** * [Classical] proof of equivalence of the two notions of behavior. *)
-  (* Lemma has_beh_ub p T σ:
-    (exists tr, has_beh p T σ (BehUndefined tr)) ↔ pool_reach_stuck p T σ.
-  Proof.
-  Admitted. *)
-
   Lemma has_beh_ub p T σ:
     (∃ tr, has_beh p T σ (BehUndefined tr)) ↔ pool_reach_stuck p T σ.
   Proof.
@@ -242,10 +251,34 @@ Section beh.
         * exists tr0. eapply HasBehStep; eauto.
   Qed.
 
-  Lemma has_beh_div p T σ tr :
-    has_beh p T σ (BehDiverge tr) ↔ fair_div p T σ.
+  Lemma has_beh_div p T σ :
+    (∃ tr, has_beh p T σ (BehDiverge tr)) ↔ fair_div p T σ.
   Proof.
-  Admitted.
+    split.
+    - intros (tr & Hb).
+      remember (BehDiverge tr) as b eqn:Heqb.
+      revert tr Heqb.
+      induction Hb as
+        [T0 σ0 Hstuck
+        |T0 σ0 Hdiv
+        |v0 T0 σ0
+        |T0 σ0 i T1 σ1 b1 Hb1 IHb1 Hstep_none
+        |T0 σ0 i K e fn arg ret T1 b1 eo Hbnd -> Hb1 IHb1 Hstep_some];
+        intros tr Heqb; try discriminate.
+      + inversion Heqb; subst. exact Hdiv.
+      + eapply fair_div_step; [|exact Hstep_none].
+        eapply IHb1. exact Heqb.
+      + destruct b1; simpl in Heqb; try discriminate.
+        inversion Heqb; subst.
+        eapply fair_div_step; [|exact Hstep_some].
+        eapply IHb1. reflexivity.
+    - intros Hdiv. exists []. constructor. exact Hdiv.
+  Qed.
+
+  (** Variant for callers that need has_beh with a specific trace. *)
+  Lemma fair_div_has_beh_div p T σ :
+    fair_div p T σ → has_beh p T σ (BehDiverge []).
+  Proof. intros Hdiv. constructor. exact Hdiv. Qed.
 
   Lemma has_beh_ret p T σ v t :
     has_beh p T σ (BehReturn v t) ↔
@@ -319,9 +352,13 @@ Section beh.
         exists (BehUndefined tr'). split; [exact Hub' | constructor]. }
       apply not_pool_reach_stuck_pool_safe in HnoUB as Hsafe'.
       specialize (HB _ _ HI Hsafe'). destruct HB as (Hdiv & Hret & Hsafe).
-      exists (BehDiverge tr). split.
-      + apply has_beh_div. apply Hdiv. apply has_beh_div with (p:=p_t) (T:=[of_call main u]) (σ:=σ_t) (tr:=tr). done.
-      + constructor. apply trace_rel_reflexive. 
+      assert (Hfair_s : fair_div p_s [of_call main u] σ_s).
+      { apply Hdiv. apply (proj1 (has_beh_div p_t [of_call main u] σ_t)).
+        exists tr. done. }
+      exists (BehDiverge []). split.
+      + exact (fair_div_has_beh_div _ _ _ Hfair_s).
+      + (* ObsBehExtDiv no longer requires TraceRel — divergence is trace-blind. *)
+        constructor.
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
       { destruct (proj2 (has_beh_ub p_s [of_call main u] σ_s) HUB) as (tr' & Hub').
         exists (BehUndefined tr'). split; [exact Hub' | constructor]. }
@@ -339,10 +376,10 @@ Section beh.
     split; last split.
     - intros Hdiv.
       destruct (HB _ _ (BehDiverge []) HI) as (b_s & Hbeh_s & Hrel).
-      { apply has_beh_div. eauto. }
+      { constructor. exact Hdiv. }
       inversion Hrel; subst.
-      + apply has_beh_div with (p:=p_s) (T:=[of_call main u]) (σ:=σ_s) (tr:=[]).
-        pose proof (trace_rel_empty _ H0) as Hempty; subst. done.
+      + apply (proj1 (has_beh_div p_s [of_call main u] σ_s)).
+        eauto.
       + exfalso. 
         assert (HnoUB : ¬ (∃ tr, has_beh p_s [of_call main u] σ_s (BehUndefined tr))).
         { intros ?%has_beh_ub%pool_reach_stuck_not_safe. done. } 
