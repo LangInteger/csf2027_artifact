@@ -357,8 +357,7 @@ Section beh.
         exists tr. done. }
       exists (BehDiverge []). split.
       + exact (fair_div_has_beh_div _ _ _ Hfair_s).
-      + (* ObsBehExtDiv no longer requires TraceRel — divergence is trace-blind. *)
-        constructor.
+      + constructor.
     - destruct (classic (reach_stuck p_s (of_call main u) σ_s)) as [HUB | HnoUB].
       { destruct (proj2 (has_beh_ub p_s [of_call main u] σ_s) HUB) as (tr' & Hub').
         exists (BehUndefined tr'). split; [exact Hub' | constructor]. }

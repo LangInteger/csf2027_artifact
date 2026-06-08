@@ -1145,8 +1145,8 @@ Section specs.
     closed (heap_by_uid uid) m'
     /\ (if modified then subseteq (dom m.(heap)) (dom m'.(heap)) else dom m.(heap) = dom m'.(heap))
     /\ (not modified -> forall l, In l (heap_by_uid uid) -> m.(heap) !! l = m'.(heap) !! l)
-    /\ m'.(globals) = m.(globals)
-    /\ m'.(used_dyn_blocks) = m.(used_dyn_blocks).
+    /\ (not modified -> m'.(globals) = m.(globals))
+    /\ (not modified -> m'.(used_dyn_blocks) = m.(used_dyn_blocks)).
 
   (** [respecting_the_specs] — CoInductive to capture potentially infinite execution.
       The three cases (internal step, halted, external call) are connected by conjunction:
@@ -1371,6 +1371,8 @@ Section specs.
     m' = m.
   Proof.
     intros [Hcl [Hdom [Hheap_vals Hgib]]] [Hcl' [Hdom_eq [Heq_vals [Hg Hdb]]]].
+    assert (Hg' : m'.(globals) = m.(globals)) by (apply Hg; exact (fun H : false => H)).
+    assert (Hdb' : m'.(used_dyn_blocks) = m.(used_dyn_blocks)) by (apply Hdb; exact (fun H : false => H)).
     assert (Hdom' : forall l, l ∈ dom m'.(heap) → In l (heap_by_uid uid)).
     { intros l Hl. apply Hdom. rewrite Hdom_eq. exact Hl. }
     assert (Hheap : m'.(heap) = m.(heap)).
@@ -2098,13 +2100,13 @@ Section specs.
             [done | exact Hwfe |].
           split; [|split]; cbn; try done.
           apply loc_free_implies_val_locs_in_region; auto.
-      + (* globals preserved by R_relation *)
-        unfold R_relation in HR. destruct HR as [_ [_ [_ [Hg _]]]]. rewrite Hg. exact Hglob.
-      + (* pool_steps extension for external call.
-           For is_casm = false: R_relation determinism gives m' = m, so we can extend
-           pool_steps with the operational external call step.
-           For is_casm = true: the spec allows state changes that operational doesn't model. *)
-        destruct is_casm.
+      +  destruct is_casm.
+        * symmetry in Hext.
+          specialize (Hno_casm fname true (pre_spec, post_spec) Hext).
+          discriminate.
+        * unfold R_relation in HR. destruct HR as [_ [_ [_ [Hg _]]]].
+          rewrite (Hg (fun H : false => H)). exact Hglob.
+      + destruct is_casm.
         * (* is_casm = true: ruled out by Hno_casm. *)
           symmetry in Hext.
           specialize (Hno_casm fname true (pre_spec, post_spec) Hext).
