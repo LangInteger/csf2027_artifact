@@ -100,17 +100,22 @@ End while_composition.
 
 Section extcall_composition.
   Context `{!simpleGS Σ}.
-  Lemma log_rel_seq_extcall_seq_faithful
+
+  Definition extcall_store (fname gvar : string) : expr :=
+    (let: "ret" := Call f#fname (Val #()) in
+     Store ScOrd (GlobalVar gvar) (Var "ret"))%E.
+
+  Lemma log_rel_seq_extcall_store_seq
       (pre_t pre_s post_t post_s : expr)
-      (fname : string)
+      (fname gvar : string)
       (π : thread_id) :
     free_vars pre_t = ∅ → free_vars pre_s = ∅ →
     free_vars post_t = ∅ → free_vars post_s = ∅ →
     (⊢ log_rel pre_t pre_s) →
     (⊢ log_rel post_t post_s) →
-    ⊢ (pre_t ;; Call f#fname (Val #()) ;; post_t)%E
+    ⊢ (pre_t ;; extcall_store fname gvar ;; post_t)%E
       ⪯{π}
-        (pre_s ;; Call f#fname (Val #()) ;; post_s)%E
+        (pre_s ;; extcall_store fname gvar ;; post_s)%E
       {{ val_rel }}.
   Proof.
     intros Hfv_pre_t Hfv_pre_s Hfv_post_t Hfv_post_s Hpre Hpost.
@@ -122,13 +127,14 @@ Section extcall_composition.
     { iApply (log_rel_closed_sim with "Hpre_lr"); done. }
     iIntros (v_t v_s) "_".
     sim_pures.
-    (* Step 2: external call — both sides call the same function
-       with the same unit argument. log_rel holds by reflexivity
-       (same expression on both sides, expr_wf). *)
-    sim_bind (Call f#fname (Val #()))%E (Call f#fname (Val #()))%E.
+    (* Step 2: external call + store into global variable.
+       Both sides execute the same expression [extcall_store fname gvar],
+       so log_rel holds by reflexivity. *)
+    sim_bind (extcall_store fname gvar) (extcall_store fname gvar).
     iApply (sim_wand with "[] []").
     { iApply log_rel_closed_sim; [done | done |].
-      iApply log_rel_refl. repeat constructor. }
+      iApply log_rel_refl. rewrite /extcall_store /expr_wf /gen_expr_wf /simulang_wf.
+      repeat split; try done; try discriminate. }
     iIntros (v_t' v_s') "_".
     sim_pures.
     (* Step 3: post-call *)
