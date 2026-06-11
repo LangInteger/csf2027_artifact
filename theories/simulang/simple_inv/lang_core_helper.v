@@ -101,43 +101,41 @@ End while_composition.
 Section extcall_composition.
   Context `{!simpleGS Σ}.
 
-  Definition extcall_store (fname gvar : string) : expr :=
-    (let: "ret" := Call f#fname (Val #()) in
+  (** The external call expression: call [fname] with argument [arg],
+      then store the result into global variable [gvar]. *)
+  Definition extcall_store (fname gvar : string) (arg : val) : expr :=
+    (let: "ret" := Call f#fname (Val arg) in
      Store ScOrd (GlobalVar gvar) (Var "ret"))%E.
 
   Lemma log_rel_seq_extcall_store_seq
       (pre_t pre_s post_t post_s : expr)
-      (fname gvar : string)
+      (fname gvar : string) (arg : val)
       (π : thread_id) :
     free_vars pre_t = ∅ → free_vars pre_s = ∅ →
     free_vars post_t = ∅ → free_vars post_s = ∅ →
+    val_wf arg →
     (⊢ log_rel pre_t pre_s) →
     (⊢ log_rel post_t post_s) →
-    ⊢ (pre_t ;; extcall_store fname gvar ;; post_t)%E
+    ⊢ (pre_t ;; extcall_store fname gvar arg ;; post_t)%E
       ⪯{π}
-        (pre_s ;; extcall_store fname gvar ;; post_s)%E
+        (pre_s ;; extcall_store fname gvar arg ;; post_s)%E
       {{ val_rel }}.
   Proof.
-    intros Hfv_pre_t Hfv_pre_s Hfv_post_t Hfv_post_s Hpre Hpost.
+    intros Hfv_pre_t Hfv_pre_s Hfv_post_t Hfv_post_s Hwf_arg Hpre Hpost.
     iPoseProof Hpre as "#Hpre_lr".
     iPoseProof Hpost as "#Hpost_lr".
-    (* Step 1: pre-call *)
     sim_bind pre_t pre_s.
     iApply (sim_wand with "[] []").
     { iApply (log_rel_closed_sim with "Hpre_lr"); done. }
     iIntros (v_t v_s) "_".
     sim_pures.
-    (* Step 2: external call + store into global variable.
-       Both sides execute the same expression [extcall_store fname gvar],
-       so log_rel holds by reflexivity. *)
-    sim_bind (extcall_store fname gvar) (extcall_store fname gvar).
+    sim_bind (extcall_store fname gvar arg) (extcall_store fname gvar arg).
     iApply (sim_wand with "[] []").
     { iApply log_rel_closed_sim; [done | done |].
       iApply log_rel_refl. rewrite /extcall_store /expr_wf /gen_expr_wf /simulang_wf.
       repeat split; try done; try discriminate. }
     iIntros (v_t' v_s') "_".
     sim_pures.
-    (* Step 3: post-call *)
     iApply (log_rel_closed_sim with "Hpost_lr"); done.
   Qed.
 
