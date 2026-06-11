@@ -5,6 +5,7 @@ From simuliris.simulang Require Import lang notation tactics
   proofmode log_rel_structural wf behavior_extn hoare.
 From simuliris.simulang.simple_inv Require Export inv.
 From simuliris.simulang.simple_inv.examples Require Import derived.
+From simuliris.simulang.simple_inv Require Import refl.
 From iris.prelude Require Import options.
 
 Section while_composition.
@@ -33,10 +34,6 @@ Section while_composition.
     iIntros (v_t v_s) "[_ $]".
   Qed.
 
-  (** The [log_rel] version for closed expressions.
-      Each piece is independently verified via [log_rel]; the loop invariant
-      is [True] since [state_interp] (heap equivalence) is maintained
-      implicitly by the simulation framework at every synchronization point. *)
   Lemma log_rel_seq_while_seq
       (pre_t pre_s c_t c_s b_t b_s post_t post_s : expr)
       (π : thread_id) :
@@ -58,7 +55,6 @@ Section while_composition.
            Hpre Hguard Hbody Hpost.
     iPoseProof Hpre as "#Hpre_lr".
     iPoseProof Hpost as "#Hpost_lr".
-    (* Build Coq-level Hoare hypotheses for the while rule *)
     assert (Hguard_h : ⊢ {{{ True%I }}} c_t ⪯[π] c_s
               {{{ lift_post (λ v_t v_s, val_rel v_t v_s ∗
                     ((⌜v_s = #true⌝ ∗ True) ∨ (⌜v_s ≠ #true⌝ ∗ True)))%I }}}).
@@ -102,33 +98,23 @@ Section while_composition.
 
 End while_composition.
 
-Section extcall_log_rel.
+Section extcall_composition.
   Context `{!simpleGS Σ}.
-
-  (** If each piece (pre-call, call, post-call) is independently proved
-      via [log_rel] for closed expressions, then the composed program
-      simulates. Same reasoning as [log_rel_seq_while_seq]: the loop
-      invariant is [True] because [state_interp] maintains heap equivalence
-      implicitly at every synchronization point. *)
-  Lemma log_rel_seq_extcall_seq
-      (pre_t pre_s call_t call_s post_t post_s : expr)
+  Lemma log_rel_seq_extcall_seq_faithful
+      (pre_t pre_s post_t post_s : expr)
+      (fname : string)
       (π : thread_id) :
     free_vars pre_t = ∅ → free_vars pre_s = ∅ →
-    free_vars call_t = ∅ → free_vars call_s = ∅ →
     free_vars post_t = ∅ → free_vars post_s = ∅ →
     (⊢ log_rel pre_t pre_s) →
-    (⊢ log_rel call_t call_s) →
     (⊢ log_rel post_t post_s) →
-    ⊢ (pre_t ;; call_t ;; post_t)%E
+    ⊢ (pre_t ;; Call f#fname (Val #()) ;; post_t)%E
       ⪯{π}
-        (pre_s ;; call_s ;; post_s)%E
+        (pre_s ;; Call f#fname (Val #()) ;; post_s)%E
       {{ val_rel }}.
   Proof.
-    intros Hfv_pre_t Hfv_pre_s Hfv_call_t Hfv_call_s
-           Hfv_post_t Hfv_post_s
-           Hpre Hcall Hpost.
+    intros Hfv_pre_t Hfv_pre_s Hfv_post_t Hfv_post_s Hpre Hpost.
     iPoseProof Hpre as "#Hpre_lr".
-    iPoseProof Hcall as "#Hcall_lr".
     iPoseProof Hpost as "#Hpost_lr".
     (* Step 1: pre-call *)
     sim_bind pre_t pre_s.
@@ -136,14 +122,17 @@ Section extcall_log_rel.
     { iApply (log_rel_closed_sim with "Hpre_lr"); done. }
     iIntros (v_t v_s) "_".
     sim_pures.
-    (* Step 2: external call *)
-    sim_bind call_t call_s.
+    (* Step 2: external call — both sides call the same function
+       with the same unit argument. log_rel holds by reflexivity
+       (same expression on both sides, expr_wf). *)
+    sim_bind (Call f#fname (Val #()))%E (Call f#fname (Val #()))%E.
     iApply (sim_wand with "[] []").
-    { iApply (log_rel_closed_sim with "Hcall_lr"); done. }
+    { iApply log_rel_closed_sim; [done | done |].
+      iApply log_rel_refl. repeat constructor. }
     iIntros (v_t' v_s') "_".
     sim_pures.
     (* Step 3: post-call *)
     iApply (log_rel_closed_sim with "Hpost_lr"); done.
   Qed.
 
-End extcall_log_rel.
+End extcall_composition.
