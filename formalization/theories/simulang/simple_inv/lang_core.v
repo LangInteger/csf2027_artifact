@@ -1858,40 +1858,54 @@ Section specs.
                     with "HSI").
   Qed.
 
+  (* Preservation of respecting the interface is trivial from preservation_of_respecting_the_specs 
+      since respecting the interface = respecting the specs + boundary respecting
+      and boundary respecting for target is already part of the assumption
+  *)
   Lemma preservation_of_respecting_the_specs :
   forall e_s e_t,
+    (* log_rel e_t e_s is represents {Eq_a} e_t \preceq e_s {Eq_a} in the paper *)
     (∀ `{!simpleGS Σ}, ⊢ log_rel e_t e_s) 
     -> forall p uid σ_s σ_t x Q_s Q_t,
+      (* Wellformedness of the code *)
       map_Forall (λ _ '(arg, body), expr_wf body ∧ free_vars body ⊆ {[arg]}) p
+      (* Source side does not stuck *)
       -> safe (<["main":=(x, e_s)]> p) (language.of_call "main" #()) σ_s
       -> free_vars e_t = ∅
       -> free_vars e_s = ∅
       -> "main" ∉ dom p
       -> init_state σ_t σ_s
       -> Q_t = build_target_specification Q_s
-      (* program_state holds initially *)
+      (* Boundary respecting part 1: program_state holds initially *)
       -> program_state heap_by_uid uid σ_t
-      (* target program is structurally well-formed: no AllocN/Free, all
+      (* Boundary respecting part 2: 
+         target program is structurally well-formed: no AllocN/Free, all
          LitLoc literals in heap_by_uid uid, external-call arguments are
          loc_free and statically dispatched *)
       -> program_well_formed heap_by_uid uid (<["main":=(x, e_t)]> p) e_t
-      (* same for the source program — needed to lift the operational
+      (* Boundary respecting part 3: 
+         same for the source program — needed to lift the operational
          preservation theorem to source steps *)
       -> program_well_formed heap_by_uid uid (<["main":=(x, e_s)]> p) e_s
-      (* external functions cannot manufacture out-of-region pointers *)
+      (* Boundary respecting part 4: external functions cannot manufacture out-of-region pointers *)
       -> (forall fname argv vret,
             loc_free argv -> after_external vret fname argv -> loc_free vret)
-      (* tracked region is closed under pointer arithmetic *)
+      (* Boundary respecting part 5: 
+         tracked region is closed under pointer arithmetic *)
       -> (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid))
-      (* no forks: all prim_steps produce empty fork list *)
+      (* The assumption is concistent with our case study 
+         no forks: all prim_steps produce empty fork list *)
       -> (forall e0 σ0 e1 σ1 efs eo,
             prim_step (<["main":=(x, e_s)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
       -> (forall e0 σ0 e1 σ1 efs eo,
             prim_step (<["main":=(x, e_t)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
-      (* All external functions are non-CAS-modifying: is_casm is always false. *)
+      (* CASM functions are handled as internal functions
+         So for external functions, is_casm is always false. *)
       -> (forall fname is_casm specs,
             ext_funcs fname = Some (is_casm, specs) -> is_casm = false)
+      (* Respecting the specs at source *)
       -> respecting_the_specs (<["main":=(x, e_s)]> p) uid e_s σ_s Q_s
+      (* Respecting the specs at target *)
       -> respecting_the_specs (<["main":=(x, e_t)]> p) uid e_t σ_t Q_t.
   Proof using All.
     intros e_s e_t HLog_rel_ts p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s

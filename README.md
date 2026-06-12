@@ -2,19 +2,17 @@
 
 ## 1 Artifact Descripiton
 
-This is the artifact for the S&P 2027 paper under review: End-to-End Guarantees for Compartmentalized Safety Critical Software. The artifact includes the mechanized proof based on Simuliris and our case study using both Frama-C wp and Frama-C RPP. The directory structure is as follows:
+This is the artifact for the S&P 2027 paper under review: End-to-End Guarantees for Compartmentalized Safety Critical Software. The artifact is the mechanized proof based on Simuliris. The directory structure is as follows:
 
 ```text
 |-- sp2027_artifact
-    |-- case_study                                  # Case studies
-        |-- uberXMHF                                # The case study on the uberXMHF TEE
-        |-- optee                                   # The case study on the OPTEE Trusted Application
     |-- formalization                               # Mechanized proof in Simuliris
         |-- doc/appendix.pdf                        # The doc describes how we have extended Simuliris to support external call
         |-- theory                                  # All the rocq code
             |-- simulang                            # The SimuLangExt we extend from SimuLang
-                |-- simple_inv/lang_core.v.         # Theorem 1 of the paper: preservation_of_respecting_the_specs
-                |-- simple_inv/lang_core_helper.v   # Lemma 2/3 of the paper: log_rel_seq_while_seq / log_rel_seq_extcall_store_seq
+                |-- simple_inv/lang_core.v.         # Theorem 2 of the paper: preservation_of_respecting_the_specs
+                |-- simple_inv/lang_core_helper.v   # Lemma 3/4 of the paper: log_rel_seq_while_seq / log_rel_seq_extcall_store_seq
+            |-- simulation                          # Extended external call supprot for Simuliris 
 ```
 
 ## 2 Getting Started
@@ -75,5 +73,4 @@ This is the artifact for the S&P 2027 paper under review: End-to-End Guarantees 
     ROCQ compile theories/simulang/simple_inv/lang_core.v
     ROCQ compile theories/simulang/simple_inv/lang_core_helper.v
     ```
-
-### 2.2 Case Study
+- 3 To understand how external call support is extended to the Simuliris, please refer to the `./doc/appendix.pdf`

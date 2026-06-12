@@ -34,6 +34,7 @@ Section while_composition.
     iIntros (v_t v_s) "[_ $]".
   Qed.
 
+  (* log_rel e_t e_s is represents {Eq_a} e_t \preceq e_s {Eq_a} in the paper *)
   Lemma log_rel_seq_while_seq
       (pre_t pre_s c_t c_s b_t b_s post_t post_s : expr)
       (π : thread_id) :
@@ -101,12 +102,11 @@ End while_composition.
 Section extcall_composition.
   Context `{!simpleGS Σ}.
 
-  (** The external call expression: call [fname] with argument [arg],
-      then store the result into global variable [gvar]. *)
   Definition extcall_store (fname gvar : string) (arg : val) : expr :=
     (let: "ret" := Call f#fname (Val arg) in
      Store ScOrd (GlobalVar gvar) (Var "ret"))%E.
 
+  (* log_rel e_t e_s is represents {Eq_a} e_t \preceq e_s {Eq_a} in the paper *)
   Lemma log_rel_seq_extcall_store_seq
       (pre_t pre_s post_t post_s : expr)
       (fname gvar : string) (arg : val)
