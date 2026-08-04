@@ -2,10 +2,10 @@
 
 ## 1 Artifact Descripiton
 
-This is the artifact for the S&P 2027 paper under review: End-to-End Guarantees for Compartmentalized Safety Critical Software. The artifact is the mechanized proof based on Simuliris. The directory structure is as follows:
+This is the artifact for the CSF 2027 paper under review: End-to-End Guarantees for Compartmentalized Safety Critical Software. The artifact is the mechanized proof based on Simuliris. The directory structure is as follows:
 
 ```text
-|-- sp2027_artifact
+|-- csf2027_artifact
     |-- formalization                               # Mechanized proof in Simuliris
         |-- doc/appendix.pdf                        # The doc describes how we have extended Simuliris to support external call
         |-- theory                                  # All the rocq code
