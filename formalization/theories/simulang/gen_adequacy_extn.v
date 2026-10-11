@@ -44,6 +44,7 @@ Section adequacy.
     iMod ("Hprog_rel" with "Hp_t Hp_s [Hmt_t Hmt_s] Hgs_t Hgs_s") as "(Hinv & Hunit & Hobs & Hprog_rel)".
     { rewrite !big_sepM_sep. iFrame. }
     iModIntro. iExists sheapGS_simulirisGS.
+    iExists sheapGS_legacyExternalEqGS.
     iFrame "Hprog_rel Hprogs_are Hunit".
     iSplitR "Hobs".
     - iApply "Hstate". done.

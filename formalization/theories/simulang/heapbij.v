@@ -56,6 +56,7 @@ Section laws.
   Proof.
     iIntros "H1 H2". iApply (gset_bij_own_elem_agree with "H1 H2").
   Qed.
+
   Lemma heapbij_loc_agree l_t1 l_t2 l_s1 l_s2 :
     l_t1 ↔h l_s1 -∗ l_t2 ↔h l_s2 -∗ ⌜l_t1 = l_t2 ↔ l_s1 = l_s2⌝.
   Proof.
@@ -152,6 +153,52 @@ Section definitions.
     - iDestruct (heap_read_st with "Hσ_s Hl_s") as %[? Hl_s].
       iDestruct (heap_read_st with "Hσ_t Hl_t") as %[? Hl_t]. simplify_eq.
       iExists _, _. iFrame "Hv". iSplit; [done|]. iPureIntro. case_match; naive_solver.
+  Qed.
+
+  (** A paired SC read that retains both heap contexts and the allocation
+      relation, allowing its caller to reassemble the heap bijection. *)
+  Lemma alloc_rel_read_sc_keep b_t b_s σ_s σ_t o v st
+      (P : _ → _ → _ → Prop) :
+    heap σ_s !! Loc b_s o = Some (st, v) →
+    (∀ q, P (Loc b_t o) (Loc b_s o) q → q = Some 1%Qp) →
+    alloc_rel b_t b_s P -∗
+    heap_ctx sheapG_heap_source σ_s -∗
+    heap_ctx sheapG_heap_target σ_t -∗
+    ∃ v_t, ⌜heap σ_t !! Loc b_t o = Some (st, v_t)⌝ ∗
+      val_rel v_t v ∗ alloc_rel b_t b_s P ∗
+      heap_ctx sheapG_heap_source σ_s ∗
+      heap_ctx sheapG_heap_target σ_t.
+  Proof.
+    iIntros (Hsource Hperm) "Hblock Hσ_s Hσ_t".
+    iDestruct "Hblock" as (n vs_t vs_s Hlen Hb)
+      "(Hvs & Halloc_t & Halloc_s)".
+    iDestruct (big_sepL2_length with "Hvs") as %Hlen'.
+    iDestruct (heap_block_size_lookup with "Hσ_s Halloc_s")
+      as %[n' [? Hbounds]]; [done..|].
+    rewrite Loc_add in Hbounds.
+    move: Hbounds => [] Hbounds; simplify_eq/=.
+    have [v_s Hvs_s] := lookup_lt_is_Some_2 vs_s n' ltac:(lia).
+    have [v_t Hvs_t] := lookup_lt_is_Some_2 vs_t n' ltac:(lia).
+    iDestruct (big_sepL2_insert_acc with "Hvs") as
+      "[(%st' & %q & %Hq & Hv & Hcells) Hclose]"; [done..|].
+    iDestruct "Hv" as "#Hv".
+    have Hfull := Hperm _ Hq. subst q.
+    iDestruct "Hcells" as "[Hcell_t Hcell_s]".
+    iDestruct (heap_read_st_1 with "Hσ_s Hcell_s") as %Hsource_cell.
+    iDestruct (heap_read_st_1 with "Hσ_t Hcell_t") as %Htarget_cell.
+    simplify_eq/=.
+    iExists v_t.
+    iSplit; first done.
+    iSplit; first iExact "Hv".
+    iSplitL "Hclose Halloc_t Halloc_s Hcell_t Hcell_s".
+    { iExists n, (<[n':=v_t]> vs_t), (<[n':=v]> vs_s).
+      iFrame "Halloc_t Halloc_s".
+      iSplit; first by iPureIntro; rewrite length_insert.
+      iSplit; first done.
+      iApply "Hclose".
+      iExists _, (Some 1%Qp).
+      by iFrame "Hv Hcell_t Hcell_s". }
+    iFrame "Hσ_s Hσ_t".
   Qed.
 
   Lemma alloc_rel_write b_t b_s σ_s σ_t o v st st' v_s' v_t' (P : _ → _ → _ → Prop):

@@ -34,6 +34,23 @@ Section fix_lang.
       ext_rel π v_t v_s -∗
       (∀ vret_s, ⌜after_external vret_s f v_s⌝ →
          (∃ vret_t, ⌜after_external vret_t f v_t⌝ ∗ ext_rel π vret_t vret_s)).
+
+  (** A target-first relation for calls whose actual arguments satisfy an
+      ABI guard.  Internal calls continue to use [ext_rel] without imposing
+      the guard.  Unlike [ext_func_rel], this relation also provides the
+      exact equality needed by the current event-based [TraceRel].
+      The guard must be justified at the *reachable call site*; this
+      definition does not claim it for all values in [ext_rel]. *)
+  Definition ext_func_rel_guarded (arg_guard : val Λ → Prop) f : PROP :=
+    ∀ v_t v_s π,
+      ⌜arg_guard v_t⌝ -∗
+      ext_rel π v_t v_s -∗
+      ⌜v_t = v_s⌝ ∗
+      (∀ vret_t, ⌜after_external vret_t f v_t⌝ -∗
+         ∃ vret_s,
+           ⌜after_external vret_s f v_s⌝ ∗
+           ⌜vret_t = vret_s⌝ ∗
+           ext_rel π vret_t vret_s).
   Definition prog_rel P_t P_s : PROP :=
     □ ∀ f, (
       ( ∀ fn_s, ⌜P_s !! f = Some fn_s⌝ →
@@ -42,6 +59,49 @@ Section fix_lang.
       (⌜P_s !! f = None⌝ →
         ⌜P_t !! f = None⌝ ∧ ext_func_rel f)
     ).
+
+  (** Alternate program relation: missing/external functions obey a
+      call-site guard, rather than an unconditional law on all [ext_rel]
+      values.  This is a building block for boundary-aware adequacy;
+      callers must additionally establish the guard for every reachable
+      external call.  It is not a replacement for [prog_rel] by itself. *)
+  Definition prog_rel_guarded (arg_guard : val Λ → Prop) P_t P_s : PROP :=
+    □ ∀ f, (
+      (∀ fn_s, ⌜P_s !! f = Some fn_s⌝ →
+        ∃ fn_t, ⌜P_t !! f = Some fn_t⌝ ∗ func_rel fn_t fn_s)
+      ∧
+      (⌜P_s !! f = None⌝ →
+        ⌜P_t !! f = None⌝ ∧ ext_func_rel_guarded arg_guard f)
+    ).
+
+  Global Instance prog_rel_guarded_persistent arg_guard P_t P_s :
+    Persistent (prog_rel_guarded arg_guard P_t P_s).
+  Proof. rewrite /prog_rel_guarded; apply _. Qed.
+
+  (** A guarded whole-program relation already supplies the
+      target-to-source direction for *defined* functions.  If the target
+      contains [f], the source cannot be missing [f] (the latter would
+      force the target to be missing as well).  This is precisely the
+      program-body assumption needed to match known calls in the open
+      simulation.  The external guarded ABI is not used here. *)
+  Lemma prog_rel_guarded_internal_target arg_guard P_t P_s :
+    prog_rel_guarded arg_guard P_t P_s -∗
+    □ ∀ f fn_t, ⌜P_t !! f = Some fn_t⌝ -∗
+      ∃ fn_s, ⌜P_s !! f = Some fn_s⌝ ∗ func_rel fn_t fn_s.
+  Proof.
+    iIntros "#Hprog !# %f %fn_t %Htarget".
+    destruct (P_s !! f) as [fn_s|] eqn:Hsource.
+    - iDestruct ("Hprog" $! f) as "[Hsome _]".
+      iDestruct ("Hsome" $! fn_s Hsource) as
+        (fn_t') "[%Htarget' Hfn]".
+      rewrite Htarget in Htarget'. inversion Htarget'; subst.
+      iExists fn_s. iSplit; first done.
+      iExact "Hfn".
+    - iDestruct ("Hprog" $! f) as "[_ Hnone]".
+      iDestruct ("Hnone" $! Hsource) as "[%Hnone_t _]".
+      rewrite Htarget in Hnone_t. discriminate.
+  Qed.
+
   Global Typeclasses Opaque prog_rel.
 
   Global Instance prog_rel_persistent P_t P_s : Persistent (prog_rel P_t P_s).
@@ -100,6 +160,36 @@ Section fix_lang.
       iSplit.
       + rewrite lookup_union_None Hf1 Hf2. iSplit; done. 
       + done.
+  Qed.
+
+  Lemma prog_rel_guarded_refl_insert arg_guard P
+      (fname : string) (fn_t fn_s : func Λ) :
+    □ func_rel fn_t fn_s -∗
+    □ (∀ f fn, ⌜P !! f = Some fn⌝ -∗ func_rel fn fn) -∗
+    □ (∀ f, ⌜P !! f = None⌝ -∗ ext_func_rel_guarded arg_guard f) -∗
+    prog_rel_guarded arg_guard
+      (<[fname:=fn_t]> P) (<[fname:=fn_s]> P).
+  Proof.
+    rewrite /prog_rel_guarded.
+    iIntros "#Hnew #Hrefl #Hextfun !# %f".
+    iSplit.
+    - iIntros "%fn Hsome".
+      destruct (decide (f = fname)) as [->|Hneq].
+      + rewrite !lookup_insert_eq.
+        iExists fn_t. iSplit; first done.
+        iDestruct "Hsome" as %Hsome. inversion Hsome.
+        rewrite -H0. auto.
+      + rewrite !lookup_insert_ne; [|done|done].
+        iExists fn. iSplit; first done.
+        iApply ("Hrefl" $! f fn). done.
+    - iIntros "Hnone".
+      destruct (decide (f = fname)) as [->|Hneq].
+      + rewrite !lookup_insert_eq.
+        iDestruct "Hnone" as %Hnone. inversion Hnone.
+      + rewrite !lookup_insert_ne; [|done|done].
+        iSplit.
+        * iDestruct "Hnone" as %Hnone. auto.
+        * iApply ("Hextfun" $! f with "Hnone").
   Qed.
 
   (** Typical lemma needed to show [log_rel → ctx_ref]. *)

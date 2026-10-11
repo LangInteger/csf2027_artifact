@@ -21,8 +21,58 @@ Class simulirisGS (PROP : bi) (Λ : language) := SimulirisGS {
     state_interp P_t σ_t P_s σ_s (<[π:=e_s']>T);
   (* external function call relation *)
   ext_rel : thread_id → val Λ → val Λ → PROP;
+}.
+
+(** Only the legacy closed-simulation construction requires these two
+    unconditional laws. They are false for arbitrary heap-bijection
+    values, and must not be inherited by the ordinary [simulirisGS]
+    state/value relation or its open-simulation fixpoint. *)
+Class legacyExternalEqGS {PROP : bi} {Λ : language}
+    {s : simulirisGS PROP Λ} := LegacyExternalEqGS {
   ext_rel_value_eq : ∀ π v_t v_s, ext_rel π v_t v_s -∗ ⌜v_t = v_s⌝;
   ext_rel_refl : ∀ π v, ⊢ ext_rel π v v;
+}.
+
+(** External ABI obligations must be conditional on the actual call-site
+    guard.  Unlike [legacyExternalEqGS], this interface does not require
+    all internally related pointer values to be identical or reflexive.
+    It is separate from the now-minimal [simulirisGS] simulation core. *)
+Class guardedExternalRel {PROP : bi} {Λ : language}
+    (R : thread_id → val Λ → val Λ → PROP)
+    (arg_guard : val Λ → Prop) := GuardedExternalRel {
+  guarded_external_value_eq :
+    ∀ π v_t v_s, ⌜arg_guard v_t⌝ -∗ R π v_t v_s -∗ ⌜v_t = v_s⌝;
+  guarded_external_refl :
+    ∀ π v, ⌜arg_guard v⌝ -∗ R π v v;
+}.
+
+(** Admit-free state-and-value-relation interface for a guarded simulation.
+    It deliberately does not promise observational equality of all related
+    values: such a promise is false for relocating heap bijections.  It
+    carries only the pure source-stuttering frame law needed by the
+    simulation machinery; external ABI correctness is supplied separately
+    by [guardedExternalRel] at an actual reachable external call. *)
+Class simulirisCoreGS (PROP : bi) (Λ : language) := SimulirisCoreGS {
+  core_state_interp :
+    prog Λ → state Λ → prog Λ → state Λ → list (expr Λ) → PROP;
+  core_state_interp_pure_prim_step P_t σ_t P_s σ_s e_s T π e_s' eo :
+    T !! π = Some e_s →
+    (∀ σ_s, prim_step P_s e_s σ_s e_s' σ_s [] eo) →
+    core_state_interp P_t σ_t P_s σ_s T -∗
+    core_state_interp P_t σ_t P_s σ_s (<[π:=e_s']>T);
+  core_ext_rel : thread_id → val Λ → val Λ → PROP;
+}.
+
+(** One explicit bundle for a guarded simulation.  Keeping the core as a
+    field instead of resolving it independently at every use prevents
+    ambiguity between multiple semantically equivalent dictionaries in a
+    sealed simulation fixpoint.  This is not an automatic typeclass
+    coercion: consumers must select the same bundle consistently. *)
+Class guardedSimulirisGS {PROP : bi} {Λ : language}
+    (guard : val Λ → Prop) := GuardedSimulirisGS {
+  guarded_sim_core : simulirisCoreGS PROP Λ;
+  guarded_sim_boundary :
+    guardedExternalRel (@core_ext_rel PROP Λ guarded_sim_core) guard;
 }.
 
 Section fix_lang.
@@ -45,6 +95,7 @@ Section fix_lang.
     intros n Φ Φ' HΦ π π' ->%discrete_iff%leibniz_equiv e_t e_t' ->%discrete_iff%leibniz_equiv e_s e_s' ->%discrete_iff%leibniz_equiv; [|apply _..].
     eapply Hne, HΦ.
   Qed.
+
 
   (** We do *not* index everything by the program function tables, instead we
   expect the state interpretation to record that information in ghost state. *)
@@ -219,6 +270,60 @@ Section fix_lang.
     intros ?; rewrite {1}/least_def {1}/curry4 least_fixpoint_unfold {1}/uncurry4 //=.
   Qed.
 
+  (** The strong induction principle for the *open* least fixpoint.
+      A stuttering successor carries both the inductive invariant
+      and the original least-fixpoint hypothesis.  This is the
+      missing proof-theoretic interface when extracting progress
+      from an open simulation rather than [csim_expr]. *)
+  Lemma open_least_def_strong_ind
+      (F R : expr_rel -d> thread_id -d> expr_rel) :
+    NonExpansive R →
+    NonExpansive F →
+    ⊢ (□ ∀ Φ π e_t e_s,
+      sim_expr_inner R
+        (λ Ψ π e_t e_s,
+          F Ψ π e_t e_s ∧ least_def R Ψ π e_t e_s)
+        Φ π e_t e_s -∗ F Φ π e_t e_s)
+      -∗ ∀ Φ π e_t e_s,
+        least_def R Φ π e_t e_s -∗ F Φ π e_t e_s.
+  Proof.
+    iIntros (Hne1 Hne2) "#HPre".
+    iIntros (Φ π e_t e_s) "Hleast".
+    rewrite {2}/least_def {1}/curry4.
+    set (F_curry := uncurry4 F).
+    assert (NonExpansive F_curry) by solve_proper.
+    change (F Φ π e_t e_s) with
+      (F_curry (Φ, π, e_t, e_s)).
+    remember (Φ, π, e_t, e_s) as p eqn:Heqp.
+    rewrite -Heqp; clear Φ π e_t e_s Heqp.
+    iApply (least_fixpoint_ind _ F_curry with "[] Hleast").
+    iModIntro. iIntros ([[[Φ π] e_t] e_s]); simpl.
+    rewrite /F_curry {1}/curry4 {1}/uncurry4.
+    iIntros "Hstep".
+    iApply "HPre". iExact "Hstep".
+  Qed.
+
+  Lemma open_least_def_ind
+      (F R : expr_rel -d> thread_id -d> expr_rel) :
+    NonExpansive R →
+    NonExpansive F →
+    ⊢ (□ ∀ Φ π e_t e_s,
+      sim_expr_inner R F Φ π e_t e_s -∗ F Φ π e_t e_s)
+      -∗ ∀ Φ π e_t e_s,
+        least_def R Φ π e_t e_s -∗ F Φ π e_t e_s.
+  Proof.
+    iIntros (Hne1 Hne2) "#HPre".
+    iApply open_least_def_strong_ind.
+    iModIntro. iIntros (Φ π e_t e_s) "Hstep".
+    iApply "HPre".
+    iApply (sim_expr_inner_mono with "[] [] Hstep").
+    - iModIntro.
+      iIntros (Ψ π' e_t' e_s') "Hrec".
+      iApply bi.and_elim_l. iExact "Hrec".
+    - iModIntro.
+      iIntros (Ψ π' e_t' e_s') "$".
+  Qed.
+
   Instance greatest_def_body_mono :
     BiMonoPred (λ (greatest_rec: prodO (prodO (prodO (exprO -d> exprO -d> PROP) thread_idO) exprO) exprO → PROP), uncurry4 (least_def (curry4 greatest_rec))).
   Proof.
@@ -275,6 +380,64 @@ Section fix_lang.
   Local Instance sim_expr_stutter : SimE PROP Λ := (sim_expr_aux).(unseal).
   Lemma sim_expr_eq : sim_expr = λ Φ π e_t e_s, @greatest_def Φ π e_t e_s.
   Proof. rewrite -sim_expr_aux.(seal_eq) //. Qed.
+
+  (** The nested greatest/least fixed point exposes *strong least
+      induction at an actual open [sim_expr]*.  In a stuttering case
+      the premise carries both the induction hypothesis and the
+      original open simulation, while a synchronized source step can
+      reset to the coinductive greatest relation.  This avoids a
+      separate numerical rank at the logical level. *)
+  Lemma sim_expr_strong_stutter_ind
+      (F : expr_rel -d> thread_id -d> expr_rel) :
+    NonExpansive F →
+    ⊢ (□ ∀ Φ π e_t e_s,
+      sim_expr_inner sim_expr
+        (λ Ψ π e_t e_s,
+          F Ψ π e_t e_s ∧ sim_expr Ψ π e_t e_s)
+        Φ π e_t e_s -∗ F Φ π e_t e_s)
+      -∗ ∀ Φ π e_t e_s,
+        sim_expr Φ π e_t e_s -∗ F Φ π e_t e_s.
+  Proof.
+    iIntros (Hne) "#Hind".
+    iIntros (Φ π e_t e_s) "Hsim".
+    rewrite sim_expr_eq greatest_def_unfold.
+    iApply (open_least_def_strong_ind F greatest_def with "[] Hsim").
+    iModIntro. iIntros (Ψ π' e_t' e_s') "Hinner".
+    iApply "Hind".
+    iApply (sim_expr_inner_mono with "[] [] Hinner").
+    - iModIntro.
+      iIntros (Ψ' π'' u_t u_s) "Hrec".
+      iSplit.
+      + iApply bi.and_elim_l. iExact "Hrec".
+      + rewrite greatest_def_unfold.
+        iApply bi.and_elim_r. iExact "Hrec".
+    - iModIntro.
+      iIntros (Ψ' π'' u_t u_s) "$".
+  Qed.
+
+  (** A more convenient corollary when the step invariant needs only
+      the inductive predicate, without retaining the original
+      simulation at the recursive stuttering occurrence. *)
+  Lemma sim_expr_stutter_ind
+      (F : expr_rel -d> thread_id -d> expr_rel) :
+    NonExpansive F →
+    ⊢ (□ ∀ Φ π e_t e_s,
+      sim_expr_inner sim_expr F Φ π e_t e_s
+        -∗ F Φ π e_t e_s)
+      -∗ ∀ Φ π e_t e_s,
+        sim_expr Φ π e_t e_s -∗ F Φ π e_t e_s.
+  Proof.
+    iIntros (Hne) "#Hind".
+    iApply sim_expr_strong_stutter_ind.
+    iModIntro. iIntros (Φ π e_t e_s) "Hstep".
+    iApply "Hind".
+    iApply (sim_expr_inner_mono with "[] [] Hstep").
+    - iModIntro.
+      iIntros (Ψ π' e_t' e_s') "Hrec".
+      iApply bi.and_elim_l. iExact "Hrec".
+    - iModIntro.
+      iIntros (Ψ π' e_t' e_s') "$".
+  Qed.
 
   Lemma lift_post_val Φ v_t v_s : Φ v_t v_s -∗ lift_post Φ (of_val v_t) (of_val v_s).
   Proof. iIntros "?"; iExists v_t, v_s; eauto using to_of_val. Qed.

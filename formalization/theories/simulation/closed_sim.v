@@ -773,6 +773,10 @@ Section fix_lang.
   Qed.
 
 
+  Section legacy_open_to_closed.
+  Context {legacy : legacyExternalEqGS (s:=s)}.
+  Local Existing Instance legacy.
+
   (** We show that the open simulation for all functions in the program implies the closed simulation *)
   Lemma open_to_closed P_t P_s Φ e_t e_s π:
     prog_rel P_t P_s -∗
@@ -859,5 +863,514 @@ Section fix_lang.
     iDestruct ("Hloc" $! fn_s Hlook) as (fn_t) "[% Hsim]".
     iApply (sim_call_inline with "[$] Hval"); eauto.
     iIntros (??) "Hrel". iApply "Hsim". done.
+  Qed.
+  End legacy_open_to_closed.
+
+  (** Extract a *runtime* external boundary directly from the existing
+      open simulation, without first constructing [csim_expr].
+      This is the key interface for execution-time guarded adequacy:
+      the ordinary target-step case in [sim_expr] cannot produce an
+      external event, and the base case cannot reduce a value.
+      Thus only the existing call branch remains, including its source
+      stuttering and recursive open-simulation continuation.
+      No global equality/reflexivity law on [ext_rel] is used. *)
+  Lemma open_sim_external_step
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) e_t e_s (K_s : ectx Λ)
+      e_t' σ_t' efs_t ev :
+    prim_step P_t e_t σ_t e_t' σ_t' efs_t (Some ev) →
+    T_s !! π = Some (fill K_s e_s) →
+    pool_safe P_s T_s σ_s →
+    state_interp P_t σ_t P_s σ_s T_s -∗
+    sim_expr (lift_post (ext_rel π)) π e_t e_s ==∗
+    ∃ f (K_t : ectx Λ) v_t (K_s' : ectx Λ) v_s σ_s',
+      ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
+      ⌜steps_no_fork_and_extcall P_s e_s σ_s
+          (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
+      ext_rel π v_t v_s ∗
+      state_interp P_t σ_t P_s σ_s'
+        (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
+      (∀ ret_t ret_s, ext_rel π ret_t ret_s -∗
+         sim_expr (lift_post (ext_rel π)) π
+           (fill K_t (of_val ret_t))
+           (fill K_s' (of_val ret_s))).
+  Proof.
+    intros Hprim Hlook Hsafe.
+    iIntros "Hstate Hsim".
+    rewrite sim_expr_unfold.
+    iMod ("Hsim" with "[$Hstate]") as
+      "[Hbase | [Hstep | Hcall]]".
+    { iPureIntro. split; [exact Hlook | exact Hsafe]. }
+    - iDestruct "Hbase" as (e_s' σ_s' Hsteps) "[Hstate Hpost]".
+      iDestruct "Hpost" as (v_t v_s Heq_t Heq_s) "Hval".
+      subst e_t. exfalso. by eapply val_prim_step.
+    - iDestruct "Hstep" as "[_ Htake]".
+      iMod ("Htake" $! e_t' efs_t σ_t' (Some ev) with "[//]")
+        as "[%Heo _]".
+      discriminate Heo.
+    - iModIntro. iExact "Hcall".
+  Qed.
+
+  (** Close *only the external event that actually occurred*, leaving
+      all internal instructions in the original open simulation.
+      The caller supplies an ABI guard for the current reachable
+      target expression, not a universal property of [ext_rel].
+      The external response is discharged using the separate guarded
+      value relation; the recursive continuation remains [sim_expr]. *)
+  Lemma open_sim_external_step_abi
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) e_t e_s (K_s : ectx Λ)
+      e_t' σ_t' efs_t ev :
+    (∀ f K v, e_t = fill K (of_call f v) →
+       P_t !! f = None → arg_guard v) →
+    (∀ f, P_t !! f = None → P_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+       after_external ret f arg → arg_guard ret) →
+    prim_step P_t e_t σ_t e_t' σ_t' efs_t (Some ev) →
+    T_s !! π = Some (fill K_s e_s) →
+    pool_safe P_s T_s σ_s →
+    state_interp P_t σ_t P_s σ_s T_s -∗
+    sim_expr (lift_post (ext_rel π)) π e_t e_s ==∗
+    ∃ f (K_t : ectx Λ) v_t (K_s' : ectx Λ) v_s σ_s' ret_t,
+      ⌜e_t = fill K_t (of_call f v_t)⌝ ∗
+      ⌜e_t' = fill K_t (of_val ret_t)⌝ ∗
+      ⌜σ_t' = σ_t ∧ efs_t = []⌝ ∗
+      ⌜P_t !! f = None ∧ P_s !! f = None⌝ ∗
+      ⌜v_t = v_s⌝ ∗
+      ⌜ev = ExtEvent f v_t ret_t⌝ ∗
+      ⌜steps_no_fork_and_extcall P_s e_s σ_s
+          (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
+      ⌜after_external ret_t f v_s⌝ ∗
+      ⌜prim_step P_s
+          (fill K_s' (of_call f v_s)) σ_s'
+          (fill K_s' (of_val ret_t)) σ_s' [] (Some ev)⌝ ∗
+      state_interp P_t σ_t P_s σ_s'
+        (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s) ∗
+      sim_expr (lift_post (ext_rel π)) π
+        (fill K_t (of_val ret_t)) (fill K_s' (of_val ret_t)).
+  Proof.
+    intros Hguard Hdomain Hreturns Hprim Hlook Hsafe.
+    iIntros "Hstate Hsim".
+    iMod (open_sim_external_step
+      P_t P_s σ_t σ_s T_s π e_t e_s K_s
+      e_t' σ_t' efs_t ev Hprim Hlook Hsafe
+      with "Hstate Hsim") as
+      (f K_t v_t K_s' v_s σ_s')
+      "(%He_t & %Hnfs & Hval & Hstate & Hcont)".
+    pose proof (prim_step_call_inv P_t K_t f v_t
+      e_t' σ_t σ_t' efs_t (Some ev)) as Hinv.
+    assert (Hcall_prim :
+      prim_step P_t (fill K_t (of_call f v_t)) σ_t
+        e_t' σ_t' efs_t (Some ev)).
+    { by rewrite -He_t. }
+    specialize (Hinv Hcall_prim).
+    destruct Hinv as
+      [(fn & Hknown & _ & _ & _ & Hnoevent)
+      |(Hnone_t & ret_t & Hafter_t & He_t' & Hσ_t' & Hefs & Hev)].
+    { discriminate Hnoevent. }
+    pose proof (Hdomain f Hnone_t) as Hnone_s.
+    pose proof (Hguard f K_t v_t He_t Hnone_t) as Hfree.
+    iDestruct (@guarded_external_value_eq
+       PROP Λ (λ π v_t v_s, ext_rel π v_t v_s)
+       arg_guard Habi π v_t v_s
+       with "[%] Hval") as %Heq.
+    { exact Hfree. }
+    subst v_s.
+    iPoseProof (@guarded_external_refl
+      PROP Λ (λ π v_t v_s, ext_rel π v_t v_s)
+      arg_guard Habi π ret_t with "[%]") as "Hret".
+    { eapply Hreturns; eauto. }
+    iPoseProof ("Hcont" $! ret_t ret_t with "Hret") as "Hpost".
+    assert (Hprim_s :
+      prim_step P_s (fill K_s' (of_call f v_t)) σ_s'
+        (fill K_s' (of_val ret_t)) σ_s' [] (Some ev)).
+    { rewrite Hev. apply fill_prim_step, base_prim_step.
+      apply call_base_step_intro_no_body; done. }
+    iModIntro.
+    iExists f, K_t, v_t, K_s', v_t, σ_s', ret_t.
+    repeat (iSplit; first by iPureIntro; eauto).
+    iSplit; first by iPureIntro; congruence.
+    iSplit; first by iPureIntro; exact Hnfs.
+    iSplit; first by iPureIntro; exact Hafter_t.
+    iSplit; first by iPureIntro; exact Hprim_s.
+    iFrame "Hstate Hpost".
+  Qed.
+
+  (** The generic non-call target reduction can be handled by the
+      original open-simulation internal branch.  This one lemma handles
+      *every* memory, arithmetic, control-flow and fork instruction
+      instead of reproving them separately in the guarded adequacy.
+      Only calls require a distinct boundary rule. *)
+  Lemma open_sim_noncall_step
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) e_t e_s (K_s : ectx Λ)
+      e_t' σ_t' efs_t :
+    prim_step P_t e_t σ_t e_t' σ_t' efs_t None →
+    (∀ f K v, e_t ≠ fill K (of_call f v)) →
+    T_s !! π = Some (fill K_s e_s) →
+    pool_safe P_s T_s σ_s →
+    state_interp P_t σ_t P_s σ_s T_s -∗
+    sim_expr (lift_post (ext_rel π)) π e_t e_s ==∗
+      (⌜efs_t = []⌝ ∗
+       state_interp P_t σ_t' P_s σ_s T_s ∗
+       sim_expr (lift_post (ext_rel π)) π e_t' e_s)
+      ∨
+      (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
+         ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+         ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
+         state_interp P_t σ_t' P_s σ_s''
+           (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗
+         sim_expr (lift_post (ext_rel π)) π e_t' e_s'' ∗
+         [∗ list] π'↦e_tf; e_sf ∈ efs_t; efs_s,
+           sim_expr (lift_post (ext_rel (length T_s + π')))
+             (length T_s + π') e_tf e_sf).
+  Proof.
+    intros Hprim Hnoncall Hlook Hsafe.
+    iIntros "Hstate Hsim".
+    rewrite sim_expr_unfold.
+    iMod ("Hsim" with "[$Hstate]") as
+      "[Hbase | [Hstep | Hcall]]".
+    { iPureIntro. split; [exact Hlook | exact Hsafe]. }
+    - iDestruct "Hbase" as (e_s' σ_s' Hsteps) "[Hstate Hpost]".
+      iDestruct "Hpost" as (v_t v_s Heq_t Heq_s) "Hval".
+      subst e_t. exfalso. by eapply val_prim_step.
+    - iDestruct "Hstep" as "[_ Htake]".
+      iMod ("Htake" $! e_t' efs_t σ_t' None with "[//]")
+        as "[%Heo Hcases]".
+      iModIntro. iExact "Hcases".
+    - iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s')
+        "(%Heq & _)".
+      exfalso. exact (Hnoncall f K_t v_t Heq).
+  Qed.
+
+  (** The known-function part of the original open-call branch.
+      Unlike the old [open_to_closed], this handles *only* a function
+      present in both programs and requires no legacy external-value
+      equality or reflexivity.  The original [func_rel] handles the
+      called bodies; the old continuation handles the return. *)
+  Lemma open_sim_known_call_branch
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) (e_s : expr Λ) (K_s K_t K_s' : ectx Λ)
+      f (fn_t fn_s : func Λ) (v_t v_s : val Λ) σ_s' :
+    P_t !! f = Some fn_t →
+    P_s !! f = Some fn_s →
+    T_s !! π = Some e_s →
+    func_rel fn_t fn_s -∗
+    ext_rel π v_t v_s -∗
+    state_interp P_t σ_t P_s σ_s'
+      (<[π:=fill K_s (fill K_s' (of_call f v_s))]> T_s) -∗
+    (∀ ret_t ret_s, ext_rel π ret_t ret_s -∗
+      sim_expr (lift_post (ext_rel π)) π
+        (fill K_t (of_val ret_t)) (fill K_s' (of_val ret_s))) -∗
+    state_interp P_t σ_t P_s σ_s'
+      (<[π:=fill K_s (fill K_s' (apply_func fn_s v_s))]> T_s) ∗
+    sim_expr (lift_post (ext_rel π)) π
+      (fill K_t (apply_func fn_t v_t))
+      (fill K_s' (apply_func fn_s v_s)).
+  Proof.
+    intros Ht Hs Hlook.
+    iIntros "Hfn Hval Hstate Hcont".
+    iSplitL "Hstate".
+    - iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
+      + apply list_lookup_insert_eq.
+        by eapply lookup_lt_Some.
+      + intros σ.
+        apply fill_prim_step, fill_prim_step, base_prim_step.
+        by apply call_base_step_intro.
+      + iEval (rewrite list_insert_insert_eq) in "Hstate".
+        iExact "Hstate".
+    - iApply sim_expr_bind.
+      iApply (sim_expr_mono
+        (lift_post (ext_rel π))
+        (λ e_t e_s, sim_expr (lift_post (ext_rel π)) π
+          (fill K_t e_t) (fill K_s' e_s))
+        π (apply_func fn_t v_t) (apply_func fn_s v_s)
+        with "[Hcont] [Hfn Hval]").
+      + iIntros (e_t' e_s') "Hpost".
+        iDestruct "Hpost" as (ret_t ret_s -> ->) "Hrel".
+        rewrite sim_expr_eq.
+        iApply ("Hcont" with "Hrel").
+      + iApply ("Hfn" with "Hval").
+  Qed.
+
+  (** The known-call rule is parametric in the caller's postcondition.
+      The function body is still related at [lift_post (ext_rel π)],
+      but its return continuation may resume an arbitrary OPEN
+      [sim_expr Φ].  This is needed by the strong least-fixpoint
+      fairness induction, where Φ is not definitionally [lift_post]. *)
+  Lemma open_sim_known_call_branch_post
+      (Φ : expr_rel)
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) (e_s : expr Λ) (K_s K_t K_s' : ectx Λ)
+      f (fn_t fn_s : func Λ) (v_t v_s : val Λ) σ_s' :
+    P_t !! f = Some fn_t →
+    P_s !! f = Some fn_s →
+    T_s !! π = Some e_s →
+    func_rel fn_t fn_s -∗
+    ext_rel π v_t v_s -∗
+    state_interp P_t σ_t P_s σ_s'
+      (<[π:=fill K_s (fill K_s' (of_call f v_s))]> T_s) -∗
+    (∀ ret_t ret_s, ext_rel π ret_t ret_s -∗
+      sim_expr Φ π
+        (fill K_t (of_val ret_t)) (fill K_s' (of_val ret_s))) -∗
+    state_interp P_t σ_t P_s σ_s'
+      (<[π:=fill K_s (fill K_s' (apply_func fn_s v_s))]> T_s) ∗
+    sim_expr Φ π
+      (fill K_t (apply_func fn_t v_t))
+      (fill K_s' (apply_func fn_s v_s)).
+  Proof.
+    intros Ht Hs Hlook.
+    iIntros "Hfn Hval Hstate Hcont".
+    iSplitL "Hstate".
+    - iPoseProof (state_interp_pure_prim_step with "Hstate") as "Hstate".
+      + apply list_lookup_insert_eq.
+        by eapply lookup_lt_Some.
+      + intros σ.
+        apply fill_prim_step, fill_prim_step, base_prim_step.
+        by apply call_base_step_intro.
+      + iEval (rewrite list_insert_insert_eq) in "Hstate".
+        iExact "Hstate".
+    - iApply sim_expr_bind.
+      iApply (sim_expr_mono
+        (lift_post (ext_rel π))
+        (λ e_t e_s, sim_expr Φ π
+          (fill K_t e_t) (fill K_s' e_s))
+        π (apply_func fn_t v_t) (apply_func fn_s v_s)
+        with "[Hcont] [Hfn Hval]").
+      + iIntros (e_t' e_s') "Hpost".
+        iDestruct "Hpost" as (ret_t ret_s -> ->) "Hrel".
+        rewrite sim_expr_eq.
+        iApply ("Hcont" with "Hrel").
+      + iApply ("Hfn" with "Hval").
+  Qed.
+
+  (** One generic [None]-event rule, now including *defined* function
+      calls.  The program-body relation is persistent and contains only
+      the internally defined functions; no equality/reflexivity axiom
+      for external pointers is used.  On ordinary instructions this
+      forwards the original [sim_expr] step branch unchanged. *)
+  Lemma open_sim_internal_step
+      P_t P_s (σ_t σ_s : state Λ) (T_s : tpool Λ)
+      (π : thread_id) e_t e_s (K_s : ectx Λ)
+      e_t' σ_t' efs_t :
+    prim_step P_t e_t σ_t e_t' σ_t' efs_t None →
+    T_s !! π = Some (fill K_s e_s) →
+    pool_safe P_s T_s σ_s →
+    (□ ∀ f fn_t, ⌜P_t !! f = Some fn_t⌝ -∗
+       ∃ fn_s, ⌜P_s !! f = Some fn_s⌝ ∗ func_rel fn_t fn_s) -∗
+    state_interp P_t σ_t P_s σ_s T_s -∗
+    sim_expr (lift_post (ext_rel π)) π e_t e_s ==∗
+      (⌜efs_t = []⌝ ∗
+       state_interp P_t σ_t' P_s σ_s T_s ∗
+       sim_expr (lift_post (ext_rel π)) π e_t' e_s)
+      ∨
+      (∃ e_s' e_s'' σ_s' σ_s'' efs_s,
+         ⌜steps_no_fork_and_extcall P_s e_s σ_s e_s' σ_s'⌝ ∗
+         ⌜prim_step P_s e_s' σ_s' e_s'' σ_s'' efs_s None⌝ ∗
+         state_interp P_t σ_t' P_s σ_s''
+           (<[π := fill K_s e_s'']> T_s ++ efs_s) ∗
+         sim_expr (lift_post (ext_rel π)) π e_t' e_s'' ∗
+         [∗ list] π'↦e_tf; e_sf ∈ efs_t; efs_s,
+           sim_expr (lift_post (ext_rel (length T_s + π')))
+             (length T_s + π') e_tf e_sf).
+  Proof.
+    intros Hprim Hlook Hsafe.
+    iIntros "#Hfun Hstate Hsim".
+    rewrite sim_expr_unfold.
+    iMod ("Hsim" with "[$Hstate]") as
+      "[Hbase | [Hstep | Hcall]]".
+    { iPureIntro. split; [exact Hlook | exact Hsafe]. }
+    - iDestruct "Hbase" as (e_s' σ_s' Hsteps) "[Hstate Hpost]".
+      iDestruct "Hpost" as (v_t v_s Heq_t Heq_s) "Hval".
+      subst e_t. exfalso. by eapply val_prim_step.
+    - iDestruct "Hstep" as "[_ Htake]".
+      iMod ("Htake" $! e_t' efs_t σ_t' None with "[//]")
+        as "[%Heo Hcases]".
+      iModIntro. iExact "Hcases".
+    - iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s')
+        "(%Heq & %Hnfs & Hval & Hstate & Hcont)".
+      subst e_t.
+      pose proof (prim_step_call_inv P_t K_t f v_t
+        e_t' σ_t σ_t' efs_t None Hprim) as Hinv.
+      destruct Hinv as
+        [(fn_t & Ht & He_t' & Hσ_t' & Hefs_t & Heo)
+        |(Hnone & ret & Hafter & Het & Hst & Hefs & Hext)].
+      2: { discriminate Hext. }
+      subst e_t' σ_t' efs_t.
+      iDestruct ("Hfun" $! f fn_t with "[%]") as
+        (fn_s) "[%Hs Hfn]"; first exact Ht.
+      iDestruct (open_sim_known_call_branch
+        P_t P_s σ_t σ_s T_s π (fill K_s e_s) K_s K_t K_s'
+        f fn_t fn_s v_t v_s σ_s' Ht Hs Hlook
+        with "Hfn Hval Hstate Hcont") as "[Hstate Hsim]".
+      iModIntro. iRight.
+      iExists (fill K_s' (of_call f v_s)),
+        (fill K_s' (apply_func fn_s v_s)), σ_s', σ_s', [].
+      iSplit; first by iPureIntro; exact Hnfs.
+      iSplit.
+      { iPureIntro.
+        apply fill_prim_step, base_prim_step.
+        by apply call_base_step_intro. }
+      rewrite app_nil_r.
+      iFrame "Hstate Hsim".
+      done.
+  Qed.
+
+  (** Isolate the external-call reasoning required by closed simulation.
+      Unlike the original [open_to_closed] external branch, this rule does
+      not assume that all values in [ext_rel] are equal or reflexive.
+      Its pointer-freedom/ABI guard must be established at the actual
+      reachable target call site, not for arbitrary internal values. *)
+  Lemma guarded_external_call_witness
+      (arg_guard : val Λ → Prop) P_t P_s f π v_t v_s :
+    P_s !! f = None →
+    prog_rel_guarded arg_guard P_t P_s -∗
+    ⌜arg_guard v_t⌝ -∗
+    ext_rel π v_t v_s -∗
+    ⌜P_t !! f = None⌝ ∗ ⌜v_t = v_s⌝ ∗
+    (∀ vret_t, ⌜after_external vret_t f v_t⌝ -∗
+      ∃ vret_s,
+        ⌜after_external vret_s f v_s⌝ ∗
+        ⌜vret_t = vret_s⌝ ∗ ext_rel π vret_t vret_s).
+  Proof.
+    iIntros (Hnodef) "#Hprog %Hguard Hval".
+    rewrite /prog_rel_guarded.
+    iDestruct ("Hprog" $! f) as "[_ Hmissing]".
+    iDestruct ("Hmissing" $! Hnodef) as "[%Hnodef_t Hext]".
+    iDestruct ("Hext" $! v_t v_s π with "[%] Hval") as "[%Heq Hreturns]".
+    { done. }
+    iSplit; first done.
+    iSplit; first done.
+    iIntros (vret_t) "Hafter".
+    iSpecialize ("Hreturns" $! vret_t with "Hafter").
+    iDestruct "Hreturns" as
+      (vret_s) "(%Hafter_s & %Heq_ret & Hrel)".
+    iExists vret_s.
+    iSplit; first done.
+    iSplit; first by iPureIntro; apply Heq_ret.
+    iExact "Hrel".
+  Qed.
+
+  (** A genuinely guarded closed-simulation rule for a single external
+      call.  The guard is supplied by the actual target call site; no
+      equality or reflexivity property is assumed for arbitrary values.
+      In particular, it does not use [ext_rel_value_eq] or [ext_rel_refl]. *)
+  Lemma csim_external_call_guarded
+      (arg_guard : val Λ → Prop) P_t P_s f π v_t v_s :
+    P_s !! f = None →
+    prog_rel_guarded arg_guard P_t P_s -∗
+    progs_are P_t P_s -∗
+    ⌜arg_guard v_t⌝ -∗
+    ext_rel π v_t v_s -∗
+    csim_expr (lift_post (ext_rel π)) π
+      (of_call f v_t) (of_call f v_s).
+  Proof.
+    iIntros (Hnodef) "#Hprog #Hprogs %Hguard Hval".
+    iDestruct (guarded_external_call_witness arg_guard P_t P_s f π v_t v_s
+                Hnodef with "Hprog [//] Hval")
+      as "(%Hnodef_t & %Heq & Hreturns)".
+    iApply csim_expr_fixpoint.
+    rewrite /csim_expr_inner.
+    iIntros (P_t' σ_t P_s' σ_s T_s K_s) "[Hstate [%Hthread %Hsafe]]".
+    rewrite /progs_are.
+    iDestruct ("Hprogs" with "Hstate") as "[%Hpt_eq %Hps_eq]".
+    subst P_t' P_s'.
+    iModIntro. iRight. iRight.
+    iExists f, empty_ectx, v_t, empty_ectx, v_s, σ_s.
+    rewrite !fill_empty.
+    iSplit; first done.
+    iSplit; first done.
+    iSplit; first done.
+    iSplit; first by iPureIntro; constructor.
+    iSplit; first done.
+    iSplitL "Hstate".
+    { rewrite list_insert_id //. }
+    iIntros (vret_t) "Hafter".
+    iDestruct ("Hreturns" $! vret_t with "Hafter")
+      as (vret_s) "(%Hafter_s & %Heq_ret & Hval_ret)".
+    iExists vret_s. iSplit; first done.
+    iSplit; first done.
+    iApply csim_expr_base.
+    rewrite !fill_empty.
+    iExists vret_t, vret_s.
+    iSplit; first done.
+    iSplit; first done.
+    iExact "Hval_ret".
+  Qed.
+
+  (** Lift the guarded external-call rule through the evaluation contexts
+      retained by [sim_expr]'s call case.  The continuation is deliberately
+      explicit: at each externally returned value, it supplies the
+      recursive closed simulation. *)
+  Lemma csim_external_call_guarded_fill
+      (arg_guard : val Λ → Prop) P_t P_s f π
+      (K_t K_s : ectx Λ) v_t v_s Φ :
+    P_s !! f = None →
+    prog_rel_guarded arg_guard P_t P_s -∗
+    progs_are P_t P_s -∗
+    ⌜arg_guard v_t⌝ -∗
+    ext_rel π v_t v_s -∗
+    (∀ ret_t ret_s, ext_rel π ret_t ret_s -∗
+       csim_expr Φ π (fill K_t (of_val ret_t))
+                     (fill K_s (of_val ret_s))) -∗
+    csim_expr Φ π (fill K_t (of_call f v_t))
+                      (fill K_s (of_call f v_s)).
+  Proof.
+    iIntros (Hnodef) "#Hprog #Hprogs %Hguard Hval Hcont".
+    iApply csim_expr_bind.
+    iApply (csim_expr_mono (lift_post (ext_rel π))
+      (λ e_t' e_s', csim_expr Φ π (fill K_t e_t') (fill K_s e_s'))
+      with "[Hcont] [Hval]").
+    - iIntros (e_t e_s) "Hret".
+      iDestruct "Hret" as (ret_t ret_s -> ->) "Hrel".
+      iApply ("Hcont" with "Hrel").
+    - iApply (csim_external_call_guarded arg_guard P_t P_s f π
+                v_t v_s Hnodef with "Hprog Hprogs [//] Hval").
+  Qed.
+
+  (** The missing-function branch of [open_to_closed] also permits the
+      source to take silent steps before it reaches its external call.
+      This rule composes such source stuttering with the guarded call
+      witness, without asserting an unconditional equality on [ext_rel].
+      The source-stuttering witness may be supplied by the open simulation
+      call case; the call-site guard must come from a reachability invariant. *)
+  Lemma csim_external_call_guarded_source_steps
+      (arg_guard : val Λ → Prop) P_t P_s f π
+      (K_t K_s' : ectx Λ) v_t v_s e_s Φ :
+    P_s !! f = None →
+    prog_rel_guarded arg_guard P_t P_s -∗
+    progs_are P_t P_s -∗
+    ⌜arg_guard v_t⌝ -∗
+    ext_rel π v_t v_s -∗
+    (∀ ret_t ret_s, ext_rel π ret_t ret_s -∗
+       csim_expr Φ π (fill K_t (of_val ret_t))
+                     (fill K_s' (of_val ret_s))) -∗
+    (∀ σ_t σ_s T_s K_s,
+       state_interp P_t σ_t P_s σ_s T_s ∗
+       ⌜T_s !! π = Some (fill K_s e_s) ∧ pool_safe P_s T_s σ_s⌝
+       ==∗ ∃ σ_s' ,
+         ⌜steps_no_fork_and_extcall P_s e_s σ_s
+            (fill K_s' (of_call f v_s)) σ_s'⌝ ∗
+         state_interp P_t σ_t P_s σ_s'
+           (<[π := fill K_s (fill K_s' (of_call f v_s))]> T_s)) -∗
+    csim_expr Φ π (fill K_t (of_call f v_t)) e_s.
+  Proof.
+    iIntros (Hnodef) "#Hprog #Hprogs %Hguard Hval Hcont Hsteps".
+    iApply csim_step_source.
+    iIntros (P_s' σ_s P_t' σ_t T_s K_s) "[Hstate %Hthread]".
+    rewrite /progs_are.
+    iDestruct ("Hprogs" with "Hstate") as "[%Hpt %Hps]".
+    subst P_t' P_s'.
+    iMod ("Hsteps" $! σ_t σ_s T_s K_s with "[$Hstate //]")
+      as (σ_s') "[%Hstutter Hstate]".
+    iModIntro. iExists (fill K_s' (of_call f v_s)), σ_s'.
+    iSplit; first done.
+    iFrame "Hstate".
+    iApply (csim_external_call_guarded_fill arg_guard P_t P_s
+               f π K_t K_s' v_t v_s Φ Hnodef
+               with "Hprog Hprogs [//] Hval Hcont").
   Qed.
 End fix_lang.

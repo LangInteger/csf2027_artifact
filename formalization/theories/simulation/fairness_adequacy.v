@@ -81,6 +81,8 @@ Proof.
     iModIntro. iExists P', σ_s', I. iFrame. by iApply ("Hrec" with "Hr").
 Qed.
 
+
+
 (* free NonExpansive instances *)
 Local Instance free_discrete_prod_ne (Φ: prodO (prodO (listO (prodO (@exprO _ Λ) (@exprO _ Λ))) (gsetO natO)) (gmapO natO natO) → PROP):
   NonExpansive Φ.
@@ -186,6 +188,15 @@ Qed.
 *)
 
 
+(* The open analogue retains the original [sim_expr] nested
+   least/greatest fixpoints.  It is the per-thread resource consumed by
+   the new stuttering induction; unlike [csim_expr_all] it does not
+   presuppose conversion to the legacy closed simulation. *)
+Definition open_sim_expr_all π (P: list (expr Λ * expr Λ)) :=
+  ([∗ list] i↦(p:_*_) ∈ P,
+    sim_expr (lift_post (ext_rel (π + i))) (π + i)
+      (fst p) (snd p))%I.
+
 Definition csim_expr_all π (P: list (expr Λ * expr Λ)) :=
   ([∗ list] i↦(p:_*_) ∈ P, csim_expr (lift_post (ext_rel (π + i))) (π + i) (fst p) (snd p))%I.
 Notation must_step_all π := (must_step (csim_expr_all π)).
@@ -254,6 +265,67 @@ Proof.
   iApply ("Hsim" with "[//] [$SI $Hsafe //]").
 Qed.
 
+Definition open_sim_expr_all_wo π P O :=
+  ([∗ list] k ↦ (p:_*_) ∈ P, if (decide (k ∈ O)) then emp else sim_expr (lift_post (ext_rel (π + k))) (π + k) (fst p) (snd p))%I.
+
+Lemma open_sim_expr_all_to_wo P π:
+  open_sim_expr_all π P ≡ open_sim_expr_all_wo π P ∅.
+Proof.
+  rewrite /open_sim_expr_all /open_sim_expr_all_wo. f_equiv.
+  intros k [e_t e_s]. case_decide; set_solver.
+Qed.
+
+Lemma open_sim_expr_all_wo_split P O i e_t e_s π:
+  P !! i = Some (e_t, e_s) →
+  i ∉ O →
+  open_sim_expr_all_wo π P O ≡ (sim_expr (lift_post (ext_rel (π + i))) (π + i) e_t e_s ∗ open_sim_expr_all_wo π P (O ∪ {[i]}))%I.
+Proof.
+  intros Hlook Hel. rewrite /open_sim_expr_all_wo.
+  rewrite (big_sepL_delete _ _ i); last done.
+  f_equiv; first by destruct (decide (i ∈ O)); set_solver.
+  f_equiv. intros k [e_t' e_s']; simpl.
+  destruct (decide (k = i)), (decide (k ∈ O)), (decide (k ∈ O ∪ {[i]}));
+    eauto; set_solver.
+Qed.
+
+Lemma open_sim_expr_all_wo_insert i O P e_t e_s π:
+  i ∈ O →
+  open_sim_expr_all_wo π P O ≡ open_sim_expr_all_wo π (<[i := (e_t, e_s)]> P) O.
+Proof.
+  intros Hel. destruct (P !! i) as [[e_t' e_s']|] eqn: Hlook; last first.
+  { rewrite list_insert_ge //; by eapply lookup_ge_None_1. }
+  eapply bi.equiv_entails; split.
+  - rewrite /open_sim_expr_all_wo. iIntros "H".
+    rewrite big_sepL_insert_acc //.
+    destruct (decide (i ∈ O)); last naive_solver.
+    iDestruct "H" as "[_ H]". by iApply "H".
+  - rewrite /open_sim_expr_all_wo. iIntros "H".
+    rewrite big_sepL_insert_acc; last eapply list_lookup_insert_eq, lookup_lt_Some, Hlook.
+    destruct (decide (i ∈ O)); last naive_solver.
+    iDestruct "H" as "[_ H]". iSpecialize ("H" $! (e_t', e_s')).
+    rewrite list_insert_insert_eq list_insert_id //. by iApply "H".
+Qed.
+
+Lemma open_sim_expr_all_wo_app O P1 P2:
+  (∀ i, i ∈ O → i < length P1) →
+  (open_sim_expr_all_wo 0 P1 O ∗ open_sim_expr_all (length P1) P2)%I ≡ open_sim_expr_all_wo 0 (P1 ++ P2)%I O.
+Proof.
+  intros Hlt; rewrite /open_sim_expr_all_wo /open_sim_expr_all.
+  rewrite big_sepL_app. f_equiv. f_equiv.
+  intros k [e_t e_s]; simpl.
+  case_decide as Hel; last done.
+  eapply Hlt in Hel.
+  change (length P1 + k) with (length (P1: list (expr Λ * expr Λ)) + k) in Hel.
+  lia.
+Qed.
+
+Lemma open_sim_expr_all_app P1 P2:
+  open_sim_expr_all 0 (P1 ++ P2) ≡ (open_sim_expr_all 0 P1 ∗ open_sim_expr_all (length P1) P2)%I.
+Proof.
+  rewrite open_sim_expr_all_to_wo -open_sim_expr_all_wo_app; [ | set_solver].
+  rewrite !open_sim_expr_all_to_wo //.
+Qed.
+
 Definition csim_expr_all_wo π P O :=
   ([∗ list] k ↦ (p:_*_) ∈ P, if (decide (k ∈ O)) then emp else csim_expr (lift_post (ext_rel (π + k))) (π + k) (fst p) (snd p))%I.
 
@@ -315,6 +387,810 @@ Proof.
   rewrite !csim_expr_all_to_wo //.
 Qed.
 
+
+(** This is the inductive obligation for the distinguished thread in
+    an OPEN [must_step] proof.  The surrounding threads remain related
+    by [open_sim_expr_all_wo], while the induction hypothesis applies
+    to the target-only stuttering continuation. *)
+Definition open_core_progress (i : nat) (O : gset nat)
+    : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP :=
+  λ Φ π e_t e_s, (∀ P D,
+    ⌜P !! i = Some (e_t,e_s)⌝ -∗
+    ⌜i = π⌝ -∗
+    ⌜O ⊆ threads P.(tgt)⌝ -∗
+    open_sim_expr_all_wo 0 P {[i]} -∗
+    (∀ u_t u_s, Φ u_t u_s -∗
+      lift_post (ext_rel i) u_t u_s) -∗
+    must_step (open_sim_expr_all 0) P O D)%I.
+
+(** The remaining local body cases for open fair progress.  Unlike
+    [legacyExternalEqGS], this is not an equality/reflexivity axiom:
+    proving it requires concrete known-call lookup, guarded external
+    execution and the normal source-step/value cases. *)
+Definition open_core_cases (i : nat) (O : gset nat) : PROP :=
+  (□ ∀ Φ π e_t e_s,
+    sim_expr_inner sim_expr
+      (λ Ψ π' u_t u_s,
+        open_core_progress i O Ψ π' u_t u_s ∧
+        sim_expr Ψ π' u_t u_s)
+      Φ π e_t e_s -∗
+    open_core_progress i O Φ π e_t e_s)%I.
+
+(** The open analogue of the first, fixed-point-specific half of
+    [csim_expr_must_step_all_core_ind].  The hypothesis now contains
+    precisely the remaining operational cases of the [must_step]
+    proof (value, internal synchronization and calls); it does NOT
+    assume a numerical stuttering rank.  All recursion for target-only
+    steps is discharged by the nested least fixpoint of [sim_expr]. *)
+Lemma open_sim_expr_must_step_all_core_ind P O D i :
+  i ∈ O →
+  O ⊆ threads P.(tgt) →
+  open_core_cases i O -∗
+  open_sim_expr_all 0 P -∗
+  must_step (open_sim_expr_all 0) P O D.
+Proof.
+  iIntros (Hel Hsub) "#Hcases Hall".
+  pose proof (Hsub _ Hel) as Hthread.
+  apply threads_spec in Hthread as (e & Hlook).
+  apply list_lookup_fmap_Some_1 in Hlook as
+    ([e_t e_s] & -> & Hlook).
+  rewrite open_sim_expr_all_to_wo
+    (open_sim_expr_all_wo_split _ _ i) //.
+  replace (∅ ∪ {[i]} : gset nat) with ({[i]} : gset nat)
+    by set_solver.
+  iDestruct "Hall" as "[Hsim Hall]".
+  assert (NonExpansive (open_core_progress i O)) as Hne.
+  { solve_proper. }
+  iPoseProof (sim_expr_strong_stutter_ind
+    (open_core_progress i O) Hne with "Hcases Hsim") as "Hcore".
+  iApply ("Hcore" $! P D with "[//] [//] [//] Hall").
+  iIntros (u_t u_s) "Hpost". iExact "Hpost".
+Qed.
+
+(** One set of persistent operational-case proofs suffices to connect
+    the original OPEN expression relations to the existing
+    [sim_pool]/[must_step] coinductive fairness architecture.
+    The least-fixpoint stuttering recursion is handled by
+    [open_sim_expr_must_step_all_core_ind], not by an assumed nat rank. *)
+Definition open_progress_cases : PROP :=
+  (□ ∀ (i : nat) (O : gset nat),
+    ⌜i ∈ O⌝ -∗ open_core_cases i O)%I.
+
+Lemma open_sim_expr_all_to_sim_pool_from_cases P :
+  open_progress_cases -∗
+  open_sim_expr_all 0 P -∗ sim_pool P.
+Proof.
+  iIntros "#Hcases Hall".
+  iApply (sim_pool_coind with "[] Hall").
+  iModIntro. iIntros (P' D) "Hall".
+  destruct (decide (threads P'.(tgt) ≡ ∅))
+    as [Hempty | [i Hi]%set_choose].
+  - rewrite must_step_unfold /must_step_inner.
+    iIntros (p_t σ_t p_s σ_s) "(SI & %Hsafe & %Hdel)".
+    iModIntro. iLeft. iFrame.
+    iPureIntro. intros j Hj. set_solver.
+  - iPoseProof ("Hcases" $! i (threads P'.(tgt))
+      with "[//]") as "Hcase".
+    iApply (open_sim_expr_must_step_all_core_ind
+      P' (threads P'.(tgt)) D i with "Hcase Hall");
+      eauto.
+Qed.
+
+(** Once no target thread remains outstanding, [must_step] closes
+    immediately with its postcondition.  This is the exact terminal
+    branch reached after a nonempty source schedule in the singleton
+    fairness argument; it does not require a further reduction or a
+    stuttering rank. *)
+Lemma must_step_empty R P D :
+  R P -∗ must_step R P (∅ : gset nat) D.
+Proof.
+  iIntros "HR".
+  rewrite must_step_unfold /must_step_inner.
+  iIntros (p_t σ_t p_s σ_s) "(SI & %Hsafe & %Hdel)".
+  iModIntro. iLeft. iFrame.
+  iPureIntro. intros i Hi. set_solver.
+Qed.
+
+(** The coinductive OPEN simulation after a real singleton source step
+    already discharges the new [must_step] obligation.  The only pure
+    hypotheses are the actual source schedule and its nonemptiness. *)
+Lemma open_singleton_source_progress_closes_must_step
+    p_s e_s σ_s e_s' σ_s' I tr_s e_t' D :
+  pool_steps p_s [e_s] σ_s I [e_s'] σ_s' tr_s →
+  I ≠ [] →
+  sim_expr (lift_post (ext_rel 0)) 0 e_t' e_s' -∗
+  must_step (open_sim_expr_all 0) [(e_t', e_s')]
+    (({[0]} : gset nat) ∖ list_to_set I) D.
+Proof.
+  intros Hsrc Hne.
+  rewrite (singleton_nonempty_steps_clear_obligation
+    p_s e_s σ_s I [e_s'] σ_s' tr_s Hsrc Hne).
+  iIntros "Hsim".
+  iApply must_step_empty.
+  rewrite /open_sim_expr_all big_sepL_singleton //.
+Qed.
+
+(** The value branch of the open single-thread progress proof needs no
+    extra operational axiom.  If the target already is a value, the
+    original open expression simulation silently brings the source to
+    a related value.  The resulting paired singleton pool satisfies
+    the base case of [must_step] immediately, independent of delays. *)
+Lemma open_singleton_value_must_step (v_t : val Λ) e_s D :
+  sim_expr (lift_post (ext_rel 0)) 0 (of_val v_t) e_s -∗
+  must_step (open_sim_expr_all 0)
+    [(of_val v_t, e_s)] ({[0]} : gset nat) D.
+Proof.
+  iIntros "Hsim".
+  rewrite must_step_unfold /must_step_inner.
+  iIntros (p_t σ_t p_s σ_s) "(SI & %Hsafe & %Hdel)".
+  rewrite sim_expr_unfold.
+  iMod ("Hsim" $! p_t σ_t p_s σ_s [e_s] empty_ectx
+    with "[SI]") as "[Hval | [Hstep | Hcall]]".
+  { iFrame. iPureIntro. split; first by rewrite fill_empty.
+    exact Hsafe. }
+  - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI Hpost]".
+    iDestruct "Hpost" as (v_t' v_s Heqt Heqs) "Hrel".
+    apply of_val_inj in Heqt as ->.
+    pose proof (no_forks_pool_steps [e_s] 0 p_s
+      e_s σ_s e_s' σ_s' Hnfs eq_refl)
+      as (I & Hsrc & _).
+    iModIntro. iRight. iLeft.
+    iExists [(of_val v_t',e_s')], σ_s', I.
+    iSplit.
+    { iPureIntro. exact Hsrc. }
+    iSplit; first done.
+    iSplitL "SI"; first by rewrite /= fill_empty.
+    rewrite must_step_unfold /must_step_inner.
+    iIntros (p_t' σ_t' p_s' σ_s'') "(SI & %Hsafe' & %Hdel')".
+    iModIntro. iLeft.
+    iSplit.
+    { iPureIntro. intros i Hi.
+      assert (i = 0) as -> by set_solver.
+      exists v_t', v_s. rewrite /= Heqs //. }
+    iFrame "SI".
+    rewrite /open_sim_expr_all big_sepL_singleton.
+    iApply sim_expr_base. iExists v_t', v_s.
+    iSplit; first done.
+    iSplit; first (iPureIntro; exact Heqs).
+    iExact "Hrel".
+  - iDestruct "Hstep" as "[%Hred _]".
+    iExFalso.
+    iPureIntro.
+    destruct Hred as (e' & σ' & efs & eo & Hprim).
+    by eapply val_prim_step.
+  - iDestruct "Hcall" as
+      (f K_t arg_t K_s arg_s σ_s') "(%Het & _)".
+    exfalso.
+    pose proof (to_val_fill_of_call K_t f arg_t) as Hnone.
+    rewrite <- Het in Hnone.
+    rewrite to_of_val in Hnone. discriminate.
+Qed.
+
+(** The target-value operational branch needed by the OPEN strong
+    stutter induction.  This version consumes [sim_expr_inner] with an
+    arbitrary recursive relation and postcondition: its proof never
+    recurses, since a target value cannot take a primitive step or
+    perform a call.  Thus it discharges an actual operational case,
+    not another rank or fairness assumption. *)
+Lemma open_singleton_inner_value_must_step
+    (G L : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (v_t : val Λ) e_s D :
+  sim_expr_inner G L Φ 0 (of_val v_t) e_s -∗
+  (∀ u_t u_s, Φ u_t u_s -∗
+    lift_post (ext_rel 0) u_t u_s) -∗
+  must_step (open_sim_expr_all 0)
+    [(of_val v_t, e_s)] ({[0]} : gset nat) D.
+Proof.
+  iIntros "Hinner Hpost".
+  rewrite must_step_unfold /must_step_inner.
+  iIntros (p_t σ_t p_s σ_s) "(SI & %Hsafe & %Hdel)".
+  rewrite /sim_expr_inner.
+  iMod ("Hinner" $! p_t σ_t p_s σ_s [e_s] empty_ectx
+    with "[SI]") as "[Hval | [Hstep | Hcall]]".
+  { iFrame. iPureIntro. split; first by rewrite fill_empty.
+    exact Hsafe. }
+  - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI HΦ]".
+    iDestruct ("Hpost" with "HΦ") as
+      (v_t' v_s Heqt Heqs) "Hrel".
+    apply of_val_inj in Heqt as ->.
+    pose proof (no_forks_pool_steps [e_s] 0 p_s
+      e_s σ_s e_s' σ_s' Hnfs eq_refl)
+      as (I & Hsrc & _).
+    iModIntro. iRight. iLeft.
+    iExists [(of_val v_t',e_s')], σ_s', I.
+    iSplit; first (iPureIntro; exact Hsrc).
+    iSplit; first done.
+    iSplitL "SI"; first by rewrite /= fill_empty.
+    rewrite must_step_unfold /must_step_inner.
+    iIntros (p_t' σ_t' p_s' σ_s'') "(SI & %Hsafe' & %Hdel')".
+    iModIntro. iLeft.
+    iSplit.
+    { iPureIntro. intros i Hi.
+      assert (i = 0) as -> by set_solver.
+      exists v_t', v_s. rewrite /= Heqs //. }
+    iFrame "SI".
+    rewrite /open_sim_expr_all big_sepL_singleton.
+    iApply sim_expr_base. iExists v_t', v_s.
+    iSplit; first done.
+    iSplit; first (iPureIntro; exact Heqs).
+    iExact "Hrel".
+  - iDestruct "Hstep" as "[%Hred _]".
+    iExFalso. iPureIntro.
+    destruct Hred as (e' & σ' & efs & eo & Hprim).
+    by eapply val_prim_step.
+  - iDestruct "Hcall" as
+      (f K_t arg_t K_s arg_s σ_s') "(%Het & _)".
+    exfalso.
+    pose proof (to_val_fill_of_call K_t f arg_t) as Hnone.
+    rewrite <- Het in Hnone.
+    rewrite to_of_val in Hnone. discriminate.
+Qed.
+
+(** The normal-instruction case of the OPEN least-fixpoint body,
+    specialized to a singleton source pool.  A genuine synchronized
+    source step yields an actual nonempty source schedule.  In the
+    stuttering branch the continuation stays in the *inductive* [L]
+    relation, rather than being silently reset to the coinductive [G].
+    This distinction is essential for the future must_step proof. *)
+Lemma open_singleton_inner_noncall_step
+    (G L : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t :
+  prim_step p_t e_t σ_t e_t' σ_t' efs_t None →
+  (∀ f K v, e_t ≠ fill K (of_call f v)) →
+  pool_safe p_s [e_s] σ_s →
+  state_interp p_t σ_t p_s σ_s [e_s] -∗
+  (∀ u_t u_s, Φ u_t u_s -∗
+    lift_post (ext_rel 0) u_t u_s) -∗
+  sim_expr_inner G L Φ 0 e_t e_s ==∗
+    (⌜efs_t = []⌝ ∗
+      state_interp p_t σ_t' p_s σ_s [e_s] ∗
+      L Φ 0 e_t' e_s)
+    ∨
+    (∃ e_s' e_s'' σ_s' σ_s'' efs_s I,
+      ⌜I ≠ []⌝ ∗
+      ⌜pool_steps p_s [e_s] σ_s I
+        (e_s'' :: efs_s) σ_s'' []⌝ ∗
+      state_interp p_t σ_t' p_s σ_s'' (e_s'' :: efs_s) ∗
+      G Φ 0 e_t' e_s'' ∗
+      [∗ list] π'↦e_tf; e_sf ∈ efs_t; efs_s,
+        G (lift_post (ext_rel (1 + π')))
+          (1 + π') e_tf e_sf).
+Proof.
+  intros Hprim Hnoncall Hsafe.
+  iIntros "SI Hpost Hinner".
+  rewrite /sim_expr_inner.
+  iMod ("Hinner" $! p_t σ_t p_s σ_s [e_s] empty_ectx
+    with "[SI]") as "[Hval | [Hstep | Hcall]]".
+  { iFrame. iPureIntro. split; first by rewrite fill_empty.
+    exact Hsafe. }
+  - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI HΦ]".
+    iDestruct ("Hpost" with "HΦ") as (v_t v_s Heqt Heqs) "Hrel".
+    rewrite Heqt in Hprim.
+    exfalso. by eapply val_prim_step.
+  - iDestruct "Hstep" as "[_ Htake]".
+    iMod ("Htake" $! e_t' efs_t σ_t' None with "[//]")
+      as "[%Heo [Hstutter | Hsynch]]".
+    + iModIntro.
+      iDestruct "Hstutter" as "(%Hfork & SI & Hrec)".
+      iLeft. iFrame. iPureIntro. exact Hfork.
+    + iModIntro. iRight.
+      iDestruct "Hsynch" as
+        (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim_s)
+        "(SI & Hrec & Hforks)".
+      pose proof (no_forks_then_prim_step_pool_steps
+        [e_s] 0 p_s e_s σ_s e_s' σ_s' e_s'' σ_s''
+        efs_s None Hnfs Hprim_s eq_refl) as (I & Hsrc & HI).
+      iExists e_s', e_s'', σ_s', σ_s'', efs_s, I.
+      iSplit.
+      { iPureIntro. intros ->. set_solver. }
+      rewrite /= fill_empty. iFrame "SI Hrec Hforks".
+      iPureIntro. by rewrite /= in Hsrc.
+  - iDestruct "Hcall" as
+      (f K_t arg_t K_s arg_s σ_s') "(%Heq & _)".
+    exfalso. exact (Hnoncall f K_t arg_t Heq).
+Qed.
+
+(** A defined function call supplies real source progress, not just a
+    logical stutter.  This is the positive-step half of the known-call
+    case of the open fairness proof: the function logical relation
+    handles the bodies and the existing continuation is preserved.
+    No hypothesis about equality of pointer-valued external arguments
+    is needed for a function defined in both programs. *)
+Lemma open_singleton_known_call_progress_post
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    p_t p_s σ_t σ_s f (fn_t fn_s : func Λ)
+    (v_t v_s : val Λ) (K_t K_s : ectx Λ) :
+  p_t !! f = Some fn_t →
+  p_s !! f = Some fn_s →
+  func_rel fn_t fn_s -∗
+  ext_rel 0 v_t v_s -∗
+  state_interp p_t σ_t p_s σ_s
+    [fill K_s (of_call f v_s)] -∗
+  (∀ ret_t ret_s, ext_rel 0 ret_t ret_s -∗
+    sim_expr Φ 0
+      (fill K_t (of_val ret_t))
+      (fill K_s (of_val ret_s))) -∗
+  ⌜pool_steps p_s [fill K_s (of_call f v_s)] σ_s [0]
+    [fill K_s (apply_func fn_s v_s)] σ_s []⌝ ∗
+  state_interp p_t σ_t p_s σ_s
+    [fill K_s (apply_func fn_s v_s)] ∗
+  sim_expr Φ 0
+    (fill K_t (apply_func fn_t v_t))
+    (fill K_s (apply_func fn_s v_s)).
+Proof.
+  intros Ht Hs.
+  assert (Hsource_step :
+    pool_steps p_s [fill K_s (of_call f v_s)] σ_s [0]
+      [fill K_s (apply_func fn_s v_s)] σ_s []).
+  { apply (proj1 (pool_steps_single p_s
+      [fill K_s (of_call f v_s)] σ_s 0
+      [fill K_s (apply_func fn_s v_s)] σ_s None)).
+    apply (proj2 (pool_step_singleton p_s
+      (fill K_s (of_call f v_s)) σ_s 0 σ_s
+      [fill K_s (apply_func fn_s v_s)] None)).
+    exists (fill K_s (apply_func fn_s v_s)), [].
+    split.
+    { apply fill_prim_step, base_prim_step.
+      by eapply call_base_step_intro. }
+    split; done. }
+  iIntros "Hfn Hval Hstate Hcont".
+  iDestruct (open_sim_known_call_branch_post Φ
+    p_t p_s σ_t σ_s [fill K_s (of_call f v_s)] 0
+    (fill K_s (of_call f v_s)) empty_ectx K_t K_s
+    f fn_t fn_s v_t v_s σ_s Ht Hs eq_refl
+    with "Hfn Hval [Hstate] Hcont") as "[Hstate Hsim]".
+  { by rewrite fill_empty. }
+  iSplit; first (iPureIntro; exact Hsource_step).
+  rewrite /= fill_empty. iFrame.
+Qed.
+
+(** The old, fixed-post form is a specialization of the new
+    continuation-parametric call rule. *)
+Lemma open_singleton_known_call_progress
+    p_t p_s σ_t σ_s f (fn_t fn_s : func Λ)
+    (v_t v_s : val Λ) (K_t K_s : ectx Λ) :
+  p_t !! f = Some fn_t →
+  p_s !! f = Some fn_s →
+  func_rel fn_t fn_s -∗
+  ext_rel 0 v_t v_s -∗
+  state_interp p_t σ_t p_s σ_s
+    [fill K_s (of_call f v_s)] -∗
+  (∀ ret_t ret_s, ext_rel 0 ret_t ret_s -∗
+    sim_expr (lift_post (ext_rel 0)) 0
+      (fill K_t (of_val ret_t))
+      (fill K_s (of_val ret_s))) -∗
+  ⌜pool_steps p_s [fill K_s (of_call f v_s)] σ_s [0]
+    [fill K_s (apply_func fn_s v_s)] σ_s []⌝ ∗
+  state_interp p_t σ_t p_s σ_s
+    [fill K_s (apply_func fn_s v_s)] ∗
+  sim_expr (lift_post (ext_rel 0)) 0
+    (fill K_t (apply_func fn_t v_t))
+    (fill K_s (apply_func fn_s v_s)).
+Proof.
+  intros Ht Hs.
+  iIntros "Hfn Hval Hstate Hcont".
+  iApply (open_singleton_known_call_progress_post
+    (lift_post (ext_rel 0)) p_t p_s σ_t σ_s
+    f fn_t fn_s v_t v_s K_t K_s Ht Hs
+    with "Hfn Hval Hstate Hcont").
+Qed.
+
+(** A known call may be reached only after silent source execution.
+    This packages that prefix with the mandatory one-step function
+    expansion.  The combined schedule is nonempty and the original
+    open simulation continuation is preserved, exactly as required by
+    the nonstuttering call branch of the singleton fairness proof. *)
+Lemma open_singleton_known_call_after_prefix_post
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    p_t p_s σ_t σ_s σ_s_call e_s f (fn_t fn_s : func Λ)
+    (v_t v_s : val Λ) (K_t K_s : ectx Λ) :
+  p_t !! f = Some fn_t →
+  p_s !! f = Some fn_s →
+  steps_no_fork_and_extcall p_s e_s σ_s
+    (fill K_s (of_call f v_s)) σ_s_call →
+  func_rel fn_t fn_s -∗
+  ext_rel 0 v_t v_s -∗
+  state_interp p_t σ_t p_s σ_s_call
+    [fill K_s (of_call f v_s)] -∗
+  (∀ ret_t ret_s, ext_rel 0 ret_t ret_s -∗
+    sim_expr Φ 0
+      (fill K_t (of_val ret_t))
+      (fill K_s (of_val ret_s))) -∗
+  ∃ I,
+    ⌜I ≠ []⌝ ∗
+    ⌜pool_steps p_s [e_s] σ_s I
+      [fill K_s (apply_func fn_s v_s)] σ_s_call []⌝ ∗
+    state_interp p_t σ_t p_s σ_s_call
+      [fill K_s (apply_func fn_s v_s)] ∗
+    sim_expr Φ 0
+      (fill K_t (apply_func fn_t v_t))
+      (fill K_s (apply_func fn_s v_s)).
+Proof.
+  intros Ht Hs Hprefix.
+  destruct (no_forks_pool_steps_single_thread
+    p_s e_s σ_s (fill K_s (of_call f v_s)) σ_s_call
+    Hprefix) as (Ipre & Hpre).
+  iIntros "Hfn Hval Hstate Hcont".
+  iDestruct (open_singleton_known_call_progress_post Φ
+    p_t p_s σ_t σ_s_call f fn_t fn_s v_t v_s K_t K_s
+    Ht Hs with "Hfn Hval Hstate Hcont") as
+    "(%Hstep & Hstate & Hsim)".
+  iExists (Ipre ++ [0]).
+  iSplit.
+  { iPureIntro. intros Hnil.
+    apply (f_equal (@length nat)) in Hnil.
+    rewrite length_app in Hnil. simpl in Hnil. lia. }
+  iSplit.
+  { iPureIntro.
+    replace ([] : @trace (val Λ)) with
+      (([] : @trace (val Λ)) ++ ([] : @trace (val Λ)))
+      by reflexivity.
+    eapply pool_steps_trans; eauto. }
+  iFrame.
+Qed.
+
+Lemma open_singleton_known_call_after_prefix
+    p_t p_s σ_t σ_s σ_s_call e_s f (fn_t fn_s : func Λ)
+    (v_t v_s : val Λ) (K_t K_s : ectx Λ) :
+  p_t !! f = Some fn_t →
+  p_s !! f = Some fn_s →
+  steps_no_fork_and_extcall p_s e_s σ_s
+    (fill K_s (of_call f v_s)) σ_s_call →
+  func_rel fn_t fn_s -∗
+  ext_rel 0 v_t v_s -∗
+  state_interp p_t σ_t p_s σ_s_call
+    [fill K_s (of_call f v_s)] -∗
+  (∀ ret_t ret_s, ext_rel 0 ret_t ret_s -∗
+    sim_expr (lift_post (ext_rel 0)) 0
+      (fill K_t (of_val ret_t))
+      (fill K_s (of_val ret_s))) -∗
+  ∃ I,
+    ⌜I ≠ []⌝ ∗
+    ⌜pool_steps p_s [e_s] σ_s I
+      [fill K_s (apply_func fn_s v_s)] σ_s_call []⌝ ∗
+    state_interp p_t σ_t p_s σ_s_call
+      [fill K_s (apply_func fn_s v_s)] ∗
+    sim_expr (lift_post (ext_rel 0)) 0
+      (fill K_t (apply_func fn_t v_t))
+      (fill K_s (apply_func fn_s v_s)).
+Proof.
+  intros Ht Hs Hprefix.
+  iIntros "Hfn Hval Hstate Hcont".
+  iApply (open_singleton_known_call_after_prefix_post
+    (lift_post (ext_rel 0))
+    p_t p_s σ_t σ_s σ_s_call e_s f fn_t fn_s
+    v_t v_s K_t K_s Ht Hs Hprefix
+    with "Hfn Hval Hstate Hcont").
+Qed.
+
+(** Combine the internal-instruction and *defined-call* cases of the
+    actual OPEN least-fixpoint body.  A target-only step keeps the
+    inductive [L] continuation; a source step, including a defined
+    function call reached after silent source execution, yields a
+    nonempty schedule and the coinductive [sim_expr] successor.
+    This is the form used by a singleton [must_step] induction. *)
+Lemma open_singleton_inner_internal_progress
+    (L : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t :
+  prim_step p_t e_t σ_t e_t' σ_t' efs_t None →
+  pool_safe p_s [e_s] σ_s →
+  (□ ∀ f fn_t, ⌜p_t !! f = Some fn_t⌝ -∗
+     ∃ fn_s, ⌜p_s !! f = Some fn_s⌝ ∗ func_rel fn_t fn_s) -∗
+  state_interp p_t σ_t p_s σ_s [e_s] -∗
+  (∀ u_t u_s, Φ u_t u_s -∗
+    lift_post (ext_rel 0) u_t u_s) -∗
+  sim_expr_inner sim_expr L Φ 0 e_t e_s ==∗
+    (⌜efs_t = []⌝ ∗
+      state_interp p_t σ_t' p_s σ_s [e_s] ∗
+      L Φ 0 e_t' e_s)
+    ∨
+    (∃ e_s'' σ_s'' I efs_s,
+      ⌜I ≠ []⌝ ∗
+      ⌜pool_steps p_s [e_s] σ_s I
+        (e_s'' :: efs_s) σ_s'' []⌝ ∗
+      state_interp p_t σ_t' p_s σ_s'' (e_s'' :: efs_s) ∗
+      sim_expr Φ 0 e_t' e_s'' ∗
+      [∗ list] π'↦e_tf; e_sf ∈ efs_t; efs_s,
+        sim_expr (lift_post (ext_rel (1 + π')))
+          (1 + π') e_tf e_sf).
+Proof.
+  intros Hprim Hsafe.
+  iIntros "#Hfun SI Hpost Hinner".
+  rewrite /sim_expr_inner.
+  iMod ("Hinner" $! p_t σ_t p_s σ_s [e_s] empty_ectx
+    with "[SI]") as "[Hval | [Hstep | Hcall]]".
+  { iFrame. iPureIntro. split; first by rewrite fill_empty.
+    exact Hsafe. }
+  - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI HΦ]".
+    iDestruct ("Hpost" with "HΦ") as (v_t v_s Heqt Heqs) "Hrel".
+    rewrite Heqt in Hprim.
+    exfalso. by eapply val_prim_step.
+  - iDestruct "Hstep" as "[_ Htake]".
+    iMod ("Htake" $! e_t' efs_t σ_t' None with "[//]")
+      as "[%Heo [Hstutter | Hsynch]]".
+    + iModIntro. iLeft.
+      iDestruct "Hstutter" as "(%Hfork & SI & Hrec)".
+      iFrame. iPureIntro. exact Hfork.
+    + iModIntro. iRight.
+      iDestruct "Hsynch" as
+        (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim_s)
+        "(SI & Hrec & Hforks)".
+      pose proof (no_forks_then_prim_step_pool_steps
+        [e_s] 0 p_s e_s σ_s e_s' σ_s' e_s'' σ_s''
+        efs_s None Hnfs Hprim_s eq_refl) as (I & Hsrc & HI).
+      iExists e_s'', σ_s'', I, efs_s.
+      iSplit.
+      { iPureIntro. intros ->. set_solver. }
+      rewrite /= fill_empty.
+      iSplit; first (iPureIntro; exact Hsrc).
+      iFrame "SI Hrec Hforks".
+  - iDestruct "Hcall" as
+      (f K_t v_t K_s' v_s σ_s_call)
+      "(%He_t & %Hnfs & Hval & SI & Hcont)".
+    assert (Hcall_step :
+      prim_step p_t (fill K_t (of_call f v_t)) σ_t
+        e_t' σ_t' efs_t None).
+    { by rewrite -He_t. }
+    destruct (prim_step_call_inv p_t K_t f v_t
+      e_t' σ_t σ_t' efs_t None Hcall_step) as
+      [(fn_t & Ht & He' & Hσ' & Hefs & Heo)
+      |(Hnone & ret & Hafter & Het & Hst & Hefs' & Hext)].
+    2: { discriminate Hext. }
+    subst e_t' σ_t' efs_t.
+    iDestruct ("Hfun" $! f fn_t with "[%]") as
+      (fn_s) "[%Hs Hfn]"; first exact Ht.
+    iEval (rewrite /= fill_empty) in "SI".
+    iDestruct (open_singleton_known_call_after_prefix_post Φ
+      p_t p_s σ_t σ_s σ_s_call e_s f fn_t fn_s
+      v_t v_s K_t K_s'
+      Ht Hs Hnfs with "Hfn Hval SI Hcont") as
+      (I) "(%Hnonempty & %Hsrc & SI & Hsim)".
+    iModIntro. iRight.
+    iExists (fill K_s' (apply_func fn_s v_s)), σ_s_call, I, [].
+    iSplit; first done.
+    iSplit; first done.
+    iFrame "SI Hsim".
+    iApply big_sepL2_nil.
+    iEmpIntro.
+Qed.
+
+(** The complementary source-progress rule for an *external* call.
+    Its only event assumptions are the missing source function and
+    [after_external] for the actual return.  REVAL's reachable ABI
+    lemma supplies these witnesses without global ext_rel equality.
+    A matched external event necessarily schedules thread zero. *)
+Lemma open_singleton_external_call_after_prefix
+    (G : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    p_t p_s σ_t σ_s σ_s_call e_s e_t' f
+    (arg ret : val Λ) (K_s : ectx Λ) :
+  p_s !! f = None →
+  after_external ret f arg →
+  steps_no_fork_and_extcall p_s e_s σ_s
+    (fill K_s (of_call f arg)) σ_s_call →
+  state_interp p_t σ_t p_s σ_s_call
+    [fill K_s (of_call f arg)] -∗
+  G Φ 0 e_t' (fill K_s (of_val ret)) -∗
+  ∃ I,
+    ⌜I ≠ []⌝ ∗
+    ⌜pool_steps p_s [e_s] σ_s I
+      [fill K_s (of_val ret)] σ_s_call
+      [ExtEvent f arg ret]⌝ ∗
+    state_interp p_t σ_t p_s σ_s_call
+      [fill K_s (of_val ret)] ∗
+    G Φ 0 e_t' (fill K_s (of_val ret)).
+Proof.
+  intros Hnone Hafter Hprefix.
+  assert (Hprim : ∀ σ,
+    prim_step p_s (fill K_s (of_call f arg)) σ
+      (fill K_s (of_val ret)) σ []
+      (Some (ExtEvent f arg ret))).
+  { intros σ.
+    apply fill_prim_step, base_prim_step.
+    by apply call_base_step_intro_no_body. }
+  destruct (no_forks_then_prim_step_pool_steps
+    [e_s] 0 p_s e_s σ_s
+    (fill K_s (of_call f arg)) σ_s_call
+    (fill K_s (of_val ret)) σ_s_call []
+    (Some (ExtEvent f arg ret))
+    Hprefix (Hprim σ_s_call) eq_refl)
+    as (I & Hsteps & Hsched).
+  iIntros "SI HG".
+  iPoseProof (state_interp_pure_prim_step
+    p_t σ_t p_s σ_s_call (fill K_s (of_call f arg))
+    [fill K_s (of_call f arg)] 0
+    (fill K_s (of_val ret)) (Some (ExtEvent f arg ret))
+    eq_refl Hprim with "SI") as "SI".
+  iExists I. iSplit.
+  { iPureIntro. intros ->. set_solver. }
+  iSplit.
+  { iPureIntro. simpl in Hsteps.
+    exact Hsteps. }
+  rewrite /=. iFrame.
+Qed.
+
+(** The actual external-event branch of [sim_expr_inner], specialized
+    to one thread.  The guard is required only for the concrete call
+    expression selected by the target's external primitive step.  The
+    result supplies a nonempty source schedule and the *coinductive*
+    [G] successor directly, with no use of a legacy closed simulation. *)
+Lemma open_singleton_inner_external_step
+    (G L : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (arg_guard : val Λ → Prop)
+    (Habi : guardedExternalRel
+      (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+    p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t ev :
+  (∀ f K v, e_t = fill K (of_call f v) →
+     p_t !! f = None → arg_guard v) →
+  (∀ f, p_t !! f = None → p_s !! f = None) →
+  (∀ f arg ret, arg_guard arg →
+     after_external ret f arg → arg_guard ret) →
+  prim_step p_t e_t σ_t e_t' σ_t' efs_t (Some ev) →
+  pool_safe p_s [e_s] σ_s →
+  state_interp p_t σ_t p_s σ_s [e_s] -∗
+  (∀ u_t u_s, Φ u_t u_s -∗
+    lift_post (ext_rel 0) u_t u_s) -∗
+  sim_expr_inner G L Φ 0 e_t e_s ==∗
+  ∃ e_s' σ_s' I,
+    ⌜I ≠ []⌝ ∗
+    ⌜efs_t = [] ∧ σ_t' = σ_t⌝ ∗
+    ⌜pool_steps p_s [e_s] σ_s I [e_s'] σ_s' [ev]⌝ ∗
+    state_interp p_t σ_t' p_s σ_s' [e_s'] ∗
+    G Φ 0 e_t' e_s'.
+Proof.
+  intros Hguard Hdomain Hreturns Hprim Hsafe.
+  iIntros "SI Hpost Hinner".
+  rewrite /sim_expr_inner.
+  iMod ("Hinner" $! p_t σ_t p_s σ_s [e_s] empty_ectx
+    with "[SI]") as "[Hval | [Hstep | Hcall]]".
+  { iFrame. iPureIntro. split; first by rewrite fill_empty.
+    exact Hsafe. }
+  - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI HΦ]".
+    iDestruct ("Hpost" with "HΦ") as (v_t v_s Heq _)
+      "Hrel".
+    rewrite Heq in Hprim. exfalso.
+    by eapply val_prim_step.
+  - iDestruct "Hstep" as "[_ Htake]".
+    iMod ("Htake" $! e_t' efs_t σ_t' (Some ev) with "[//]")
+      as "[%Heo _]".
+    discriminate Heo.
+  - iDestruct "Hcall" as
+      (f K_t v_t K_s' v_s σ_s_call)
+      "(%He_t & %Hnfs & Hval & SI & Hcont)".
+    assert (Hcall_step :
+      prim_step p_t (fill K_t (of_call f v_t)) σ_t
+        e_t' σ_t' efs_t (Some ev)).
+    { by rewrite -He_t. }
+    destruct (prim_step_call_inv p_t K_t f v_t
+      e_t' σ_t σ_t' efs_t (Some ev) Hcall_step) as
+      [(fn_t & Hknown & He' & Hσ' & Hefs & Hnoevent)
+      |(Hnone_t & ret_t & Hafter & He' & Hσ' & Hefs & Hevent)].
+    { discriminate Hnoevent. }
+    pose proof (Hdomain f Hnone_t) as Hnone_s.
+    pose proof (Hguard f K_t v_t He_t Hnone_t) as Hfree.
+    iDestruct (@guarded_external_value_eq
+      PROP Λ (λ π v_t v_s, ext_rel π v_t v_s)
+      arg_guard Habi 0 v_t v_s
+      with "[%] Hval") as %Heq_arg.
+    { exact Hfree. }
+    subst v_s.
+    iPoseProof (@guarded_external_refl
+      PROP Λ (λ π v_t v_s, ext_rel π v_t v_s)
+      arg_guard Habi 0 ret_t with "[%]") as "Hret".
+    { eapply Hreturns; eauto. }
+    iPoseProof ("Hcont" $! ret_t ret_t with "Hret") as "HG".
+    subst e_t' σ_t' efs_t.
+    injection Hevent as Hev. subst ev.
+    iEval (rewrite /= fill_empty) in "SI".
+    iDestruct (open_singleton_external_call_after_prefix
+      G Φ p_t p_s σ_t σ_s σ_s_call e_s
+      (fill K_t (of_val ret_t)) f v_t ret_t K_s'
+      Hnone_s Hafter Hnfs with "SI HG") as
+      (I) "(%Hnonempty & %Hsrc & SI & HG)".
+    iModIntro.
+    iExists (fill K_s' (of_val ret_t)), σ_s_call, I.
+    iSplit; first done.
+    iSplit; first done.
+    iSplit; first done.
+    iFrame.
+Qed.
+
+(** The complete singleton OPEN operational step, assuming a guarded
+    external ABI and a persistent known-function relation.  Every
+    target step either decreases the inductive stutter relation without
+    moving the source, or makes genuine source progress and resumes
+    the coinductive simulation.  An external event is always matched
+    by the *same* source event; forks are excluded by the program
+    hypotheses, not by a change of language semantics. *)
+Lemma open_singleton_inner_guarded_step
+    (L : (@exprO _ Λ -d> @exprO _ Λ -d> PROP) -d>
+      thread_id -d> @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (Φ : @exprO _ Λ -d> @exprO _ Λ -d> PROP)
+    (arg_guard : val Λ → Prop)
+    (Habi : guardedExternalRel
+      (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+    p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t eo :
+  (∀ e0 σ0 e1 σ1 efs0 eo0,
+    prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+  (∀ e0 σ0 e1 σ1 efs0 eo0,
+    prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+  (∀ f K v, e_t = fill K (of_call f v) →
+    p_t !! f = None → arg_guard v) →
+  (∀ f, p_t !! f = None → p_s !! f = None) →
+  (∀ f arg ret, arg_guard arg →
+    after_external ret f arg → arg_guard ret) →
+  prim_step p_t e_t σ_t e_t' σ_t' efs_t eo →
+  pool_safe p_s [e_s] σ_s →
+  (□ ∀ f fn_t, ⌜p_t !! f = Some fn_t⌝ -∗
+     ∃ fn_s, ⌜p_s !! f = Some fn_s⌝ ∗ func_rel fn_t fn_s) -∗
+  state_interp p_t σ_t p_s σ_s [e_s] -∗
+  (∀ u_t u_s, Φ u_t u_s -∗
+    lift_post (ext_rel 0) u_t u_s) -∗
+  sim_expr_inner sim_expr L Φ 0 e_t e_s ==∗
+    (⌜eo = None⌝ ∗
+      state_interp p_t σ_t' p_s σ_s [e_s] ∗
+      L Φ 0 e_t' e_s)
+    ∨
+    (∃ e_s' σ_s' I tr_s,
+      ⌜I ≠ [] ∧
+        pool_steps p_s [e_s] σ_s I [e_s'] σ_s' tr_s ∧
+        TraceRel (match eo with
+          | None => []
+          | Some ev => [ev]
+          end) tr_s⌝ ∗
+      state_interp p_t σ_t' p_s σ_s' [e_s'] ∗
+      sim_expr Φ 0 e_t' e_s').
+Proof.
+  intros Hnofork_t Hnofork_s Hguard Hdomain Hreturns Hprim Hsafe.
+  pose proof (Hnofork_t _ _ _ _ _ _ Hprim) as Hfork_t.
+  subst efs_t.
+  iIntros "#Hfun SI Hpost Hinner".
+  destruct eo as [ev|].
+  - iMod (open_singleton_inner_external_step
+      sim_expr L Φ arg_guard Habi
+      p_t p_s σ_t σ_s e_t e_s e_t' σ_t' [] ev
+      Hguard Hdomain Hreturns Hprim Hsafe
+      with "SI Hpost Hinner") as
+      (e_s' σ_s' I) "(%Hne & %Htarget & %Hsrc & SI & Hrec)".
+    iModIntro. iRight.
+    iExists e_s', σ_s', I, [ev].
+    iSplit.
+    { iPureIntro. repeat split; auto.
+      constructor; [unfold EvRel; auto | constructor]. }
+    iFrame "SI Hrec".
+  - iMod (open_singleton_inner_internal_progress
+      L Φ p_t p_s σ_t σ_s e_t e_s e_t' σ_t' []
+      Hprim Hsafe with "Hfun SI Hpost Hinner") as
+      "[Hstutter | Hsource]".
+    + iModIntro. iLeft.
+      iDestruct "Hstutter" as "(%Hno_fork & SI & Hrec)".
+      iFrame. done.
+    + iDestruct "Hsource" as
+        (e_s' σ_s' I efs_s)
+        "(%Hne & %Hsteps & SI & Hrec & Hforks)".
+      pose proof (nofork_pool_steps_length
+        p_s [e_s] σ_s I (e_s' :: efs_s) σ_s' []
+        Hnofork_s Hsteps) as Hlen.
+      destruct efs_s as [|e_extra efs_tail]; simpl in Hlen;
+        last lia.
+      iModIntro. iRight.
+      iExists e_s', σ_s', I, [].
+      iSplit.
+      { iPureIntro. repeat split; auto.
+        constructor. }
+      rewrite /= in Hsteps.
+      iFrame "SI Hrec".
+Qed.
 
 Lemma csim_expr_target_step_unfold T i p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t eo:
   T !! i = Some e_s →
@@ -865,6 +1741,29 @@ Section fair_termination.
     eapply sim_pool_sat_unfold in Hfair as (P' & D' & σ_t' & σ_s' & I & t & Hsat' & Hfair' & Hsteps & Hsub); eauto.
     econstructor; eauto.
     eapply IH; eauto using pool_steps_safe.
+  Qed.
+
+  (** The actual open-to-fair-divergence adapter.  The outer
+      coinductive proof is reused unchanged; the only extra input
+      is the operational-case proof required to establish [must_step].
+      In particular no closed-simulation conversion, rank axiom,
+      or legacy external-value equality is introduced here. *)
+  Lemma open_sim_expr_all_preserves_fair_divergence
+      p_s p_t P D σ_s σ_t :
+    fair_div_delay p_t P.(tgt) D σ_t →
+    pool_safe p_s P.(src) σ_s →
+    sat (state_interp p_t σ_t p_s σ_s P.(src) ∗
+      open_progress_cases ∗ open_sim_expr_all 0 P) →
+    fair_div_coind p_s P.(src) σ_s.
+  Proof.
+    intros Hfair Hsafe Hsat.
+    eapply (sim_pool_preserves_fair_termination
+      p_s p_t P D σ_s σ_t Hfair Hsafe).
+    eapply sat_mono; last exact Hsat.
+    iIntros "(SI & Hcases & Hall)".
+    iFrame "SI".
+    iApply (open_sim_expr_all_to_sim_pool_from_cases
+      with "Hcases Hall").
   Qed.
 
   End fair_termination.

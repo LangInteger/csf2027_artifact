@@ -108,6 +108,22 @@ Proof.
   specialize (Hsteps 0). by rewrite H1 H2 in Hsteps.
 Qed.
 
+(** A singleton thread that has already returned cannot be the start
+    of an infinite execution.  This discharges the value branch of
+    the target-divergence-indexed least-fixpoint induction. *)
+Lemma singleton_value_not_fair_div p v σ :
+  ¬ fair_div p [of_val v] σ.
+Proof.
+  intros [f _].
+  pose proof (div_exec_next_step p [of_val v] σ f) as Hstep.
+  apply pool_step_iff in Hstep as
+    (e & e' & efs & Hprim & Hlook & _).
+  destruct ((f 0).(id)) as [|i]; simpl in Hlook;
+    last discriminate.
+  injection Hlook as Heq. subst e.
+  by eapply val_prim_step.
+Qed.
+
 Fixpoint div_exec_events {p T σ} (f : div_exec p T σ) (n : nat) : trace :=
   match n with
   | 0 => []
@@ -129,6 +145,99 @@ Qed.
 
 
 
+
+(** Fork-free programs preserve the thread-pool length along every finite
+    execution, including executions with external events. *)
+Lemma nofork_pool_steps_length p T σ I T' σ' tr :
+  (∀ e0 σ0 e1 σ1 efs eo,
+    prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  pool_steps p T σ I T' σ' tr →
+  length T' = length T.
+Proof.
+  intros Hnofork Hsteps.
+  induction Hsteps as
+    [T0 σ0 | T0 T1 T2 σ0 σ1 σ2 i J eo t Hstep Hsteps IH];
+    first done.
+  apply pool_step_iff in Hstep as
+    (e0 & e1 & efs & Hprim & _ & ->).
+  rewrite (Hnofork _ _ _ _ _ _ Hprim) app_nil_r
+          length_insert in IH.
+  exact IH.
+Qed.
+
+(** A matched segment with no scheduled source thread is exactly a
+    zero-step execution: neither its thread pool, state nor observable
+    trace may change.  This is the operational side-condition needed
+    when applying the least-fixed-point stuttering induction. *)
+Lemma pool_steps_empty_schedule p T σ T' σ' tr :
+  pool_steps p T σ [] T' σ' tr →
+  T' = T ∧ σ' = σ ∧ tr = [].
+Proof.
+  inversion 1; subst; repeat split; done.
+Qed.
+
+(** Every infinite execution of a singleton no-fork program is fair:
+    every scheduled thread must be thread zero, so the scheduling
+    fairness condition follows with no determinism assumptions. *)
+Lemma nofork_singleton_div_exec_fair p e σ
+    (f : div_exec p [e] σ) :
+  (∀ e0 σ0 e1 σ1 efs eo,
+    prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  fair f.
+Proof.
+  intros Hnofork i [k Henabled] m.
+  pose proof (nofork_pool_steps_length p [e] σ
+    (div_exec_trace f k) (f k).(pool) (f k).(state)
+    (div_exec_events f k) Hnofork (div_exec_steps f k))
+    as Hlen_k.
+  specialize (Henabled k (Nat.le_refl k)) as
+    (e_i & Hlook_i & Hreducible).
+  apply lookup_lt_Some in Hlook_i.
+  assert (i = 0) as -> by (simpl in Hlen_k; lia).
+  pose proof (nofork_pool_steps_length p [e] σ
+    (div_exec_trace f m) (f m).(pool) (f m).(state)
+    (div_exec_events f m) Hnofork (div_exec_steps f m))
+    as Hlen_m.
+  destruct (exec_diverges p [e] σ f) as (_ & _ & Hsteps).
+  specialize (Hsteps m) as Hstep.
+  apply pool_step_iff in Hstep as
+    (e0 & e1 & efs & Hprim & Hlook & _).
+  apply lookup_lt_Some in Hlook.
+  exists m. split; first lia.
+  destruct ((f m).(id)); first done.
+  simpl in Hlen_m. lia.
+Qed.
+
+(** Extract the very first target step from a singleton fair
+    divergence, retaining a fair-divergent singleton continuation.
+    This is the pure operational ingredient for the runtime-indexed
+    stuttering induction: its recursive call receives a genuine
+    diverging target suffix, not merely an isolated reduction. *)
+Lemma nofork_fair_div_singleton_step p e σ :
+  (∀ e0 σ0 e1 σ1 efs eo,
+    prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  fair_div p [e] σ →
+  ∃ e' σ' eo,
+    prim_step p e σ e' σ' [] eo ∧
+    fair_div p [e'] σ'.
+Proof.
+  intros Hnofork [f _].
+  pose proof (div_exec_next_step p [e] σ f) as Hstep.
+  apply pool_step_singleton in Hstep as
+    (e' & efs & Hprim & Hpool & Hid).
+  assert (Hefs : efs = []) by (eapply Hnofork; exact Hprim).
+  subst efs.
+  simpl in Hpool.
+  exists e', (div_exec_next f 0).(state), (f 0).(eo).
+  split.
+  - exact Hprim.
+  - assert (Htail :
+      div_exec p [e'] (div_exec_next f 0).(state)).
+    { rewrite <- Hpool.
+      exact (div_exec_next f). }
+    exists Htail.
+    eapply nofork_singleton_div_exec_fair; exact Hnofork.
+Qed.
 
 (* Below, we rely on notions of fairness which assume safety.
    With safety, enabled threads are those that are not
@@ -306,6 +415,206 @@ Section coinductive_inductive_fairness.
     exists (S m'). split; last done.
     apply Nat.le_le_succ_r. exact Hle.
   Qed.
+
+(** A reusable *fair-chunk transfer* principle.  A simulation need not
+    match every individual target step with a source step.  Instead,
+    once the target has scheduled all its active threads, it must be
+    possible to find a finite source execution scheduling every active
+    source thread.  This is exactly the progress premise that the
+    coinductive fairness argument needs, separate from trace matching. *)
+Lemma fair_div_coind_transfer (p_t p_s : prog Λ)
+    (R : list (expr Λ) → state Λ →
+         list (expr Λ) → state Λ → Prop)
+    (Hchunks : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t,
+      R T_t σ_t T_s σ_s →
+      pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+      ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+      ∃ T_s' σ_s' J tr_s,
+        pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
+        ∅ ⊂ active_threads T_s ⊆ list_to_set J ∧
+        R T_t' σ_t' T_s' σ_s')
+    T_t σ_t T_s σ_s :
+  R T_t σ_t T_s σ_s →
+  fair_div_coind p_t T_t σ_t →
+  fair_div_coind p_s T_s σ_s.
+Proof.
+  revert T_t σ_t T_s σ_s.
+  cofix IH.
+  intros T_t σ_t T_s σ_s Hrel Hfair.
+  destruct Hfair as [T_t' σ_t' I [tr_t Hsteps]
+    Hactive Hfair'].
+  destruct (Hchunks _ _ _ _ _ _ _ _ Hrel Hsteps Hactive)
+    as (T_s' & σ_s' & J & tr_s & Hsrc & Hcov & Hrel').
+  econstructor; [eexists; exact Hsrc | exact Hcov |].
+  eapply IH; eauto.
+Qed.
+
+(** The finite-progress obligation can be obtained from a well-founded
+    *stuttering measure*.  A target fair chunk may leave the source
+    unchanged, but every such silent match must strictly decrease the
+    measure.  Therefore a finite sequence of fair target chunks
+    eventually forces at least one source step.
+
+    The remaining proof obligation for an open logical simulation is
+    to extract this measure from its least-fixpoint stuttering clause;
+    unlike a postulated fair-divergence theorem, this assumption is
+    strictly local to one finite matching step. *)
+Lemma ranked_fair_chunk_eventually_steps
+    (p_t p_s : prog Λ)
+    (R : list (expr Λ) → state Λ →
+         list (expr Λ) → state Λ → Prop)
+    (rank : list (expr Λ) → state Λ →
+            list (expr Λ) → state Λ → nat)
+    (Hmatch : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t,
+      R T_t σ_t T_s σ_s →
+      pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+      ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+      ∃ T_s' σ_s' J tr_s,
+        pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
+        R T_t' σ_t' T_s' σ_s')
+    (Hrank : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t
+              T_s' σ_s' tr_s,
+      R T_t σ_t T_s σ_s →
+      pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+      ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+      pool_steps p_s T_s σ_s [] T_s' σ_s' tr_s →
+      R T_t' σ_t' T_s' σ_s' →
+      rank T_t' σ_t' T_s' σ_s' <
+        rank T_t σ_t T_s σ_s)
+    T_t σ_t T_s σ_s :
+  R T_t σ_t T_s σ_s →
+  fair_div_coind p_t T_t σ_t →
+  ∃ T_t' σ_t' T_s' σ_s' J tr_s,
+    pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
+    J ≠ [] ∧
+    R T_t' σ_t' T_s' σ_s' ∧
+    fair_div_coind p_t T_t' σ_t'.
+Proof.
+  intros HR Hfair.
+  remember (rank T_t σ_t T_s σ_s) as d eqn:Hd.
+  revert T_t σ_t T_s σ_s HR Hfair Hd.
+  induction (lt_wf d) as [d _ IH].
+  intros T_t σ_t T_s σ_s HR Hfair Hd.
+  destruct Hfair as [T_t' σ_t' I [tr_t Hsteps] Hactive Hfair'].
+  destruct (Hmatch T_t σ_t T_s σ_s I T_t' σ_t' tr_t
+    HR Hsteps Hactive) as
+    (T_s' & σ_s' & J & tr_s & Hsrc & HR').
+  destruct J as [|j J].
+  - pose proof (Hrank T_t σ_t T_s σ_s I T_t' σ_t'
+      tr_t T_s' σ_s' tr_s
+      HR Hsteps Hactive Hsrc HR') as Hlt.
+    rewrite <- Hd in Hlt.
+    destruct (IH _ Hlt T_t' σ_t' T_s' σ_s'
+      HR' Hfair' eq_refl) as
+      (T_t'' & σ_t'' & T_s'' & σ_s'' & J' & tr_s' &
+       Hsrc' & Hnonempty & HR'' & Hfair'').
+    exists T_t'', σ_t'', T_s'', σ_s'', J',
+      (tr_s ++ tr_s').
+    split.
+    + replace J' with ([] ++ J') by reflexivity.
+      eapply pool_steps_trans; eauto.
+    + repeat split; eauto.
+  - exists T_t', σ_t', T_s', σ_s', (j :: J), tr_s.
+    repeat split; eauto; discriminate.
+Qed.
+
+(** Any nonempty execution segment from a singleton pool schedules its
+    unique active thread.  Forks after the first step are irrelevant. *)
+Lemma singleton_nonempty_steps_cover p e σ I T' σ' tr :
+  pool_steps p [e] σ I T' σ' tr →
+  I ≠ [] →
+  ∅ ⊂ active_threads [e] ⊆ list_to_set I.
+Proof.
+  intros Hsteps Hnonempty.
+  inversion Hsteps as
+    [| T0 T1 T2 σ0 σ1 σ2 i J eo t Hstep Hrest];
+    subst; first contradiction.
+  apply pool_step_iff in Hstep as
+    (e0 & e1 & efs & Hprim & Hlook & _).
+  destruct i as [|i]; [|by simpl in Hlook].
+  simpl in Hlook. injection Hlook as Heq. subst e0.
+  assert (Hnotval : to_val e = None).
+  { destruct (to_val e) as [v|] eqn:Hv; last done.
+    apply of_to_val in Hv. subst e.
+    exfalso. by eapply val_prim_step. }
+  assert (Hactive : 0 ∈ active_threads [e]).
+  { apply active_threads_spec. exists e; split; done. }
+  split.
+  - set_solver.
+  - intros j Hj.
+    apply active_threads_spec in Hj as (ej & Hj & _).
+    destruct j as [|j]; [|by simpl in Hj].
+    simpl. set_solver.
+Qed.
+
+(** The precise [must_step] obligation discharged by any positive
+    source step of a singleton thread.  In the no-fork fairness proof
+    there is only one outstanding thread, so scheduling it once removes
+    the entire outstanding-set obligation. *)
+Lemma singleton_nonempty_steps_clear_obligation
+    p e σ I T' σ' tr :
+  pool_steps p [e] σ I T' σ' tr →
+  I ≠ [] →
+  ({[0]} : gset nat) ∖ list_to_set I = ∅.
+Proof.
+  intros Hsteps Hnonempty.
+  pose proof (singleton_nonempty_steps_cover
+    p e σ I T' σ' tr Hsteps Hnonempty)
+    as [Hactive_nonempty Hcover].
+  assert (Hsingle : active_threads [e] ⊆ ({[0]} : gset nat)).
+  { intros j Hj.
+    apply active_threads_spec in Hj as (e' & Hlook & _).
+    destruct j as [|j]; [set_solver | by simpl in Hlook]. }
+  set_solver.
+Qed.
+
+(** A complete fairness reduction for the no-fork/single-thread case.
+    A finite matcher plus a well-founded rank for zero-source-step
+    matches is sufficient for fair divergence preservation.  No
+    closed-simulation conversion is required. *)
+Lemma ranked_singleton_fair_divergence
+    (p_t p_s : prog Λ)
+    (R : list (expr Λ) → state Λ →
+         list (expr Λ) → state Λ → Prop)
+    (rank : list (expr Λ) → state Λ →
+            list (expr Λ) → state Λ → nat)
+    (Hsingle : ∀ T_t σ_t T_s σ_s,
+      R T_t σ_t T_s σ_s → ∃ e_s, T_s = [e_s])
+    (Hmatch : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t,
+      R T_t σ_t T_s σ_s →
+      pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+      ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+      ∃ T_s' σ_s' J tr_s,
+        pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
+        R T_t' σ_t' T_s' σ_s')
+    (Hrank : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t
+              T_s' σ_s' tr_s,
+      R T_t σ_t T_s σ_s →
+      pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+      ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+      pool_steps p_s T_s σ_s [] T_s' σ_s' tr_s →
+      R T_t' σ_t' T_s' σ_s' →
+      rank T_t' σ_t' T_s' σ_s' <
+        rank T_t σ_t T_s σ_s)
+    T_t σ_t T_s σ_s :
+  R T_t σ_t T_s σ_s →
+  fair_div_coind p_t T_t σ_t →
+  fair_div_coind p_s T_s σ_s.
+Proof.
+  revert T_t σ_t T_s σ_s.
+  cofix IH.
+  intros T_t σ_t T_s σ_s HR Hfair.
+  destruct (ranked_fair_chunk_eventually_steps
+    p_t p_s R rank Hmatch Hrank
+    T_t σ_t T_s σ_s HR Hfair) as
+    (T_t' & σ_t' & T_s' & σ_s' & J & tr_s &
+     Hsrc & Hnonempty & HR' & Hfair').
+  destruct (Hsingle _ _ _ _ HR) as (e_s & ->).
+  econstructor.
+  - eexists; exact Hsrc.
+  - eapply singleton_nonempty_steps_cover; eauto.
+  - eapply IH; eauto.
+Qed.
 
 End coinductive_inductive_fairness.
 

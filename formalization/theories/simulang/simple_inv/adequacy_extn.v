@@ -9,6 +9,12 @@ From simuliris.simulang Require Import gen_adequacy_extn behavior_extn wf gen_re
 From simuliris.simulang.simple_inv Require Import inv refl.
 From iris.prelude Require Import options.
 
+(** The legacy unrestricted adequacy result still relies on the old
+    global pointer-equality/reflexivity obligations.  Enable that
+    dictionary only inside this compatibility module; it must not be
+    inferred by new guarded REVAL proofs. *)
+Local Existing Instance sheapGS_legacyExternalEqGS.
+
 (** Whole-program adequacy. *)
 Class simpleGpreS Σ := {
   sbij_pre_heapG :: sheapGpreS Σ;
@@ -47,7 +53,15 @@ Proof.
   - iIntros (??) "$".
 Qed.
 
-(** Adequacy for replacing the main function. *)
+(** LEGACY ONLY: this unrestricted contextual adequacy theorem still
+    invokes [ext_rel_value_eq] and [ext_rel_refl], which are false for
+    arbitrary relocated pointers and were left as two explicit
+    [Admitted] obligations.  Do not use it to justify REVAL security or
+    hyperproperty preservation.  The sound REVAL entry point is
+    [fresh_log_rel_guarded_main_prog_ref] in [simple_inv/lang_core.v],
+    whose assumptions include nofork execution, the memory region and
+    a guarded external ABI.  Existing historical examples of
+    unrestricted [ctx_ref_main] remain on this legacy path. *)
 Theorem log_rel_adequacy_main Σ `{!simpleGpreS Σ} e_t e_s :
   (∀ `(simpleGS Σ), ⊢ log_rel e_t e_s) →
   ctx_ref_main e_t e_s.

@@ -129,6 +129,24 @@ Global Instance sheap_inv_state_independent_supports_fork `{!sheapInv Σ} `{!she
 Proof. constructor => *. apply: sheap_inv_state_independent. Qed.
 
 
+(** Admit-free base dictionary for execution-level guarded rules.
+    The original [simulirisGS] record is now also admit-free; both
+    provide the same real state interpretation and external relation. *)
+Global Program Instance sheapGS_simulirisCoreGS `{!sheapGS Σ} `{!sheapInv Σ} :
+    simulirisCoreGS (iPropI Σ) simp_lang := {
+  core_state_interp P_t σ_t P_s σ_s T_s :=
+    (has_prog (hG := gen_prog_inG_target) P_t ∗
+     has_prog (hG := gen_prog_inG_source) P_s ∗
+     heap_ctx sheapG_heap_target σ_t ∗
+     heap_ctx sheapG_heap_source σ_s ∗
+     sheap_inv P_s σ_s T_s)%I;
+  core_ext_rel := sheap_ext_rel;
+}.
+Next Obligation.
+  iIntros (??????????????) "($&$&$&$&?)".
+  by iApply sheap_inv_pure_prim_step.
+Qed.
+
 Global Program Instance sheapGS_simulirisGS `{!sheapGS Σ} `{!sheapInv Σ} : simulirisGS (iPropI Σ) simp_lang := {
   state_interp P_t σ_t P_s σ_s T_s :=
     (has_prog (hG := gen_prog_inG_target) P_t ∗
@@ -143,11 +161,19 @@ Next Obligation.
   iIntros (??????????????) "($&$&$&$&?)".
   by iApply sheap_inv_pure_prim_step.
 Qed.
+
+(** Only the *old closed-simulation* path requests these invalid global
+    equalities.  The ordinary simulirisGS record above is fully proved;
+    the two original unfinished obligations remain isolated here until
+    the reachable guarded adequacy replaces their legacy consumers. *)
+Local Program Instance sheapGS_legacyExternalEqGS
+    {Σ : gFunctors} {Hg : sheapGS Σ} {Hi : sheapInv Σ} :
+    legacyExternalEqGS (s:=sheapGS_simulirisGS) := {}.
 Next Obligation.
-  (* ext_rel_value_eq proof obligation *)
+  (* Original ext_rel_value_eq hole, false for relocated pointers. *)
 Admitted.
 Next Obligation.
-  (* ext_rel_refl proof obligation *)
+  (* Original ext_rel_refl hole, false for unallocated locations. *)
 Admitted.
 
 (* TODO: add dfrac notions back if the heap supports them*)

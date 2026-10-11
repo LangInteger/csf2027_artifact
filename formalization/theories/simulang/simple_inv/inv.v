@@ -32,6 +32,192 @@ Section fix_heap.
   Global Instance : sheapInvStateIndependent.
   Proof. done. Qed.
 
+  (** Concrete state-changing frame update for the admit-free core.
+      A sequentially consistent source store modifies the owned source
+      heap and advances its thread, while leaving the target heap and
+      the heap-bijection invariant intact.  The heap ownership update
+      is a genuine Iris basic update, not a pure implication. *)
+  Lemma core_source_store_sc_update
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (π : thread_id) (K_s : ectx) (l : loc)
+      (old new : val) :
+    T_s !! π = Some (fill K_s (Store ScOrd #l (Val new))) →
+    l ↦s old -∗
+    core_state_interp P_t σ_t P_s σ_s T_s ==∗
+    l ↦s new ∗
+    core_state_interp P_t σ_t P_s
+      (state_upd_heap <[l := (RSt 0, new)]> σ_s)
+      (<[π := fill K_s #()]> T_s).
+  Proof.
+    iIntros (Hlook) "Hl (HPt & HPs & Ht & Hs & Hinv)".
+    iMod (heap_write with "Hs Hl") as "[Hs Hl]".
+    iModIntro. iFrame "Hl".
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Ht Hs Hinv".
+  Qed.
+
+  (** Actual *paired* sequentially consistent store under the heap
+      bijection.  Both heaps are updated atomically by [alloc_rel_write],
+      and the same allocation relation is reinserted into the invariant.
+      No unconditional equation on related pointer values is required. *)
+  Lemma core_paired_store_sc_update
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (π : thread_id) (K_s : ectx)
+      (l_t l_s : loc) (old_s new_t new_s : val) :
+    T_s !! π = Some (fill K_s (Store ScOrd #l_s (Val new_s))) →
+    heap σ_s !! l_s = Some (RSt 0, old_s) →
+    l_t ↔h l_s -∗
+    val_rel new_t new_s -∗
+    core_state_interp P_t σ_t P_s σ_s T_s ==∗
+    core_state_interp P_t
+      (state_upd_heap <[l_t := (RSt 0, new_t)]> σ_t) P_s
+      (state_upd_heap <[l_s := (RSt 0, new_s)]> σ_s)
+      (<[π := fill K_s #()]> T_s).
+  Proof.
+    iIntros (Hlook Hheap) "#[Hbij %Hidx] Hval
+      (HPt & HPs & Hσ_t & Hσ_s & Hinv)".
+    destruct l_s as [b_s o], l_t as [b_t o']; simplify_eq/=.
+    iDestruct "Hinv" as (L) "[Halloc Hgs]".
+    iPoseProof (heapbij_access with "Halloc Hbij") as
+      "(%Hin & Hblock & Hclose)".
+    iMod (alloc_rel_write with "Hblock Hσ_s Hσ_t Hval")
+      as "(Hblock & Hσ_s & Hσ_t)"; [exact Hheap | naive_solver |].
+    iModIntro.
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Hσ_t Hσ_s".
+    iExists L. iFrame "Hgs".
+    iApply "Hclose"; [|iExact "Hblock"].
+    iPureIntro. naive_solver.
+  Qed.
+
+  (** The same non-destructive lookup for arbitrary lock states,
+      including [WSt] during the second half of a nonatomic store. *)
+  Lemma core_paired_cell_lookup
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (l_t l_s : loc) (v_s : val) (st : lock_state) :
+    heap σ_s !! l_s = Some (st, v_s) →
+    l_t ↔h l_s -∗
+    core_state_interp P_t σ_t P_s σ_s T_s -∗
+    ∃ v_t, ⌜heap σ_t !! l_t = Some (st, v_t)⌝ ∗
+      val_rel v_t v_s ∗
+      core_state_interp P_t σ_t P_s σ_s T_s.
+  Proof.
+    iIntros (Hheap) "#[Hbij %Hidx]
+      (HPt & HPs & Hσ_t & Hσ_s & Hinv)".
+    destruct l_s as [b_s o], l_t as [b_t o']; simplify_eq/=.
+    iDestruct "Hinv" as (L) "[Halloc Hgs]".
+    iPoseProof (heapbij_access with "Halloc Hbij") as
+      "(%Hin & Hblock & Hclose)".
+    iDestruct (alloc_rel_read_sc_keep with "Hblock Hσ_s Hσ_t") as
+      (v_t) "(%Hheap_t & #Hval & Hblock & Hσ_s & Hσ_t)";
+      [exact Hheap | naive_solver |].
+    iExists v_t.
+    iSplit; first done.
+    iFrame "Hval".
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Hσ_t Hσ_s".
+    iExists L. iFrame "Hgs".
+    iApply "Hclose"; [|iExact "Hblock"].
+    iPureIntro. naive_solver.
+  Qed.
+
+  (** A common state-transition rule for a pair of related cells.
+      The source lookup supplies the previous lock state; the update
+      may change the lock state and/or the stored related values.
+      The result is a real heap-bijection-preserving basic update. *)
+  Lemma core_paired_cell_update
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (π : thread_id) (e_s' : expr)
+      (l_t l_s : loc) (old_s new_t new_s : val)
+      (st st' : lock_state) :
+    heap σ_s !! l_s = Some (st, old_s) →
+    l_t ↔h l_s -∗
+    val_rel new_t new_s -∗
+    core_state_interp P_t σ_t P_s σ_s T_s ==∗
+    core_state_interp P_t
+      (state_upd_heap <[l_t := (st', new_t)]> σ_t) P_s
+      (state_upd_heap <[l_s := (st', new_s)]> σ_s)
+      (<[π := e_s']> T_s).
+  Proof.
+    iIntros (Hheap) "#[Hbij %Hidx] Hval
+      (HPt & HPs & Hσ_t & Hσ_s & Hinv)".
+    destruct l_s as [b_s o], l_t as [b_t o']; simplify_eq/=.
+    iDestruct "Hinv" as (L) "[Halloc Hgs]".
+    iPoseProof (heapbij_access with "Halloc Hbij") as
+      "(%Hin & Hblock & Hclose)".
+    iMod (alloc_rel_write with "Hblock Hσ_s Hσ_t Hval")
+      as "(Hblock & Hσ_s & Hσ_t)"; [exact Hheap | naive_solver |].
+    iModIntro.
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Hσ_t Hσ_s".
+    iExists L. iFrame "Hgs".
+    iApply "Hclose"; [|iExact "Hblock"].
+    iPureIntro. naive_solver.
+  Qed.
+
+  (** Recover the target side of a related SC-accessible cell while
+      returning the entire state interpretation unchanged.  In
+      particular, this gives target store enabledness from the source
+      lookup alone, without requiring a target heap lookup hypothesis. *)
+  Lemma core_paired_sc_lookup
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (l_t l_s : loc) (v_s : val) (n : nat) :
+    heap σ_s !! l_s = Some (RSt n, v_s) →
+    l_t ↔h l_s -∗
+    core_state_interp P_t σ_t P_s σ_s T_s -∗
+    ∃ v_t, ⌜heap σ_t !! l_t = Some (RSt n, v_t)⌝ ∗
+      val_rel v_t v_s ∗
+      core_state_interp P_t σ_t P_s σ_s T_s.
+  Proof.
+    iIntros (Hheap) "#[Hbij %Hidx]
+      (HPt & HPs & Hσ_t & Hσ_s & Hinv)".
+    destruct l_s as [b_s o], l_t as [b_t o']; simplify_eq/=.
+    iDestruct "Hinv" as (L) "[Halloc Hgs]".
+    iPoseProof (heapbij_access with "Halloc Hbij") as
+      "(%Hin & Hblock & Hclose)".
+    iDestruct (alloc_rel_read_sc_keep with "Hblock Hσ_s Hσ_t") as
+      (v_t) "(%Hheap_t & #Hval & Hblock & Hσ_s & Hσ_t)";
+      [exact Hheap | naive_solver |].
+    iExists v_t.
+    iSplit; first done.
+    iFrame "Hval".
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Hσ_t Hσ_s".
+    iExists L. iFrame "Hgs".
+    iApply "Hclose"; [|iExact "Hblock"].
+    iPureIntro. naive_solver.
+  Qed.
+
+  (** An SC load from a related source location also has a matching
+      target location and a related result.  The target value is obtained
+      from the heap bijection; it is not an extra operational premise.
+      Loads do not update either concrete heap. *)
+  Lemma core_paired_load_sc_read
+      P_t P_s (σ_t σ_s : state) (T_s : list expr)
+      (π : thread_id) (K_s : ectx)
+      (l_t l_s : loc) (v_s : val) (n : nat) :
+    T_s !! π = Some (fill K_s (Load ScOrd #l_s)) →
+    heap σ_s !! l_s = Some (RSt n, v_s) →
+    l_t ↔h l_s -∗
+    core_state_interp P_t σ_t P_s σ_s T_s -∗
+    ∃ v_t, ⌜heap σ_t !! l_t = Some (RSt n, v_t)⌝ ∗
+      val_rel v_t v_s ∗
+      core_state_interp P_t σ_t P_s σ_s
+        (<[π := fill K_s (Val v_s)]> T_s).
+  Proof.
+    iIntros (Hlook Hheap) "Hbij Hcore".
+    iDestruct (core_paired_sc_lookup with "Hbij Hcore") as
+      (v_t) "(%Hheap_t & Hval & Hcore)"; [exact Hheap |].
+    iExists v_t.
+    iSplit; first done.
+    iFrame "Hval".
+    iDestruct "Hcore" as "(HPt & HPs & Hσ_t & Hσ_s & Hinv)".
+    rewrite /core_state_interp /=.
+    iFrame "HPt HPs Hσ_t Hσ_s Hinv".
+  Qed.
+
+
+
   Lemma sim_bij_contains_globalbij :
     sheap_inv_contains_globalbij loc_rel.
   Proof. by iIntros (???) "(%L&?&$)". Qed.

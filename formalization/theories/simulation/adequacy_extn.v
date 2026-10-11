@@ -2,7 +2,7 @@ From iris.bi Require Import bi.
 From iris.proofmode Require Import proofmode.
 From simuliris.logic Require Import satisfiable.
 From simuliris.simulation Require Import
-  fairness language behavior_extn closed_sim fairness_adequacy.
+  fairness language behavior_extn slsls closed_sim fairness_adequacy.
 From iris.prelude Require Import options.
 Import bi.
 
@@ -433,6 +433,873 @@ Section meta_level_simulation.
 
 End meta_level_simulation.
 
+(** * Meta-level simulation directly over the original open fixpoint.
+    This is separate from [msim], which consumes [csim_expr] and thus
+    routes through the obsolete unconditional external ABI laws.  In
+    particular, the same original [sim_expr] proofs for all internal
+    primitives and for source stuttering are reused unchanged. *)
+Section open_meta_level_simulation.
+  Context {PROP : bi}.
+  Context {Λ : language}.
+  Context {s : simulirisGS PROP Λ}.
+  Context {PROP_bupd : BiBUpd PROP}.
+  Context {PROP_affine : BiAffine PROP}.
+  Context {PROP_pure_forall : BiPureForall PROP}.
+  Context {PROP_pers_forall : BiPersistentlyForall PROP}.
+  Context {sat: PROP → Prop} {Sat: Satisfiable sat}.
+  Arguments sat _%_I.
+  Context (p_t p_s : prog Λ).
+
+  Definition open_msim (T_t : tpool Λ) (σ_t : state Λ)
+      (T_s : tpool Λ) (σ_s : state Λ) : Prop :=
+    sat (state_interp p_t σ_t p_s σ_s T_s ∗
+      [∗ list] i↦e_t; e_s ∈ T_t; T_s,
+        sim_expr (lift_post (ext_rel i)) i e_t e_s).
+
+  (** The strengthened open meta-simulation also retains the persistent
+      program relation across actual target steps.  This is necessary
+      for *known* calls: unlike a primitive heap step, they must look up
+      matching source/target function bodies.  The guarded external
+      contract is only used later at actual external events. *)
+  Definition open_msim_guarded (arg_guard : val Λ → Prop)
+      (T_t : tpool Λ) (σ_t : state Λ)
+      (T_s : tpool Λ) (σ_s : state Λ) : Prop :=
+    sat (prog_rel_guarded arg_guard p_t p_s ∗
+      state_interp p_t σ_t p_s σ_s T_s ∗
+      [∗ list] i↦e_t; e_s ∈ T_t; T_s,
+        sim_expr (lift_post (ext_rel i)) i e_t e_s).
+
+  Lemma open_msim_guarded_to_open arg_guard T_t σ_t T_s σ_s :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    open_msim T_t σ_t T_s σ_s.
+  Proof.
+    unfold open_msim_guarded, open_msim.
+    intros Hsim. eapply sat_mono, Hsim.
+    iIntros "(_ & SI & Hsims)".
+    iFrame.
+  Qed.
+
+  (** A related singleton successor already closes an *empty*
+      outstanding-thread [must_step] obligation.  It can therefore be
+      used directly by the positive-progress branch of REVAL's
+      reachable singleton fairness induction.  This extraction uses
+      neither the legacy closed simulation nor pointer equality. *)
+  Lemma open_msim_guarded_singleton_empty_must_step
+      arg_guard e_t σ_t e_s σ_s D :
+    open_msim_guarded arg_guard [e_t] σ_t [e_s] σ_s →
+    sat (state_interp p_t σ_t p_s σ_s [e_s] ∗
+      must_step (open_sim_expr_all 0)
+        [(e_t, e_s)] (∅ : gset nat) D).
+  Proof.
+    intros Hsim.
+    unfold open_msim_guarded in Hsim.
+    eapply sat_mono; last exact Hsim.
+    iIntros "(_ & SI & Hsims)".
+    iFrame "SI".
+    iApply must_step_empty.
+    rewrite /open_sim_expr_all /=.
+    iExact "Hsims".
+  Qed.
+
+  (** Initialize the persistent open meta-simulation directly from the
+      guarded whole-program relation.  This is the entry-point counterpart
+      of the generic internal-call step: the source function lookup supplies
+      its matching target body and [func_rel] supplies the open simulation
+      for that body.  There is no conversion to [csim_expr]. *)
+  Lemma open_msim_guarded_initial_call
+      arg_guard main (u_t u_s : val Λ) fn_s σ_t σ_s :
+    p_s !! main = Some fn_s →
+    sat (prog_rel_guarded arg_guard p_t p_s ∗
+      state_interp p_t σ_t p_s σ_s [of_call main u_s] ∗
+      progs_are p_t p_s ∗ ext_rel 0 u_t u_s) →
+    open_msim_guarded arg_guard
+      [of_call main u_t] σ_t [of_call main u_s] σ_s.
+  Proof.
+    intros Hmain Hinit.
+    rewrite /open_msim_guarded.
+    eapply sat_mono, Hinit.
+    iIntros "(#Hprog & Hstate & #Hprogs & Hunit)".
+    iDestruct ("Hprog" $! main) as "[Hknown _]".
+    iDestruct ("Hknown" $! fn_s Hmain) as
+      (fn_t) "[%Htarget Hfn]".
+    iFrame "Hprog Hstate".
+    simpl. iSplit; last done.
+    iApply (sim_call_inline p_t p_s u_t u_s fn_t fn_s main
+      (lift_post (ext_rel 0)) 0 Htarget Hmain
+      with "Hprogs Hunit").
+    iIntros (v_t v_s) "Hrel".
+    iApply ("Hfn" $! v_t v_s 0 with "Hrel").
+  Qed.
+
+  (** This handles *all* target steps with no external event, including
+      calls to defined functions, with one proof.  [prog_rel_guarded]
+      supplies the target-to-source body relation through
+      [prog_rel_guarded_internal_target], and is kept persistent in
+      the successor state. *)
+  Lemma open_msim_guarded_internal_step
+      arg_guard T_t σ_t T_s σ_s i (e_t e_t' : expr Λ)
+      (σ_t' : state Λ) (efs_t : list (expr Λ)) :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some e_t →
+    prim_step p_t e_t σ_t e_t' σ_t' efs_t None →
+    ∃ T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [] ∧
+      open_msim_guarded arg_guard
+        (<[i := e_t']> T_t ++ efs_t) σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hlook Hprim.
+    assert (Hlen : length T_t = length T_s).
+    { unfold open_msim_guarded in Hsim.
+      eapply sat_elim, sat_mono, Hsim.
+      iIntros "(_ & _ & Hsims)".
+      rewrite big_sepL2_alt.
+      iDestruct "Hsims" as "[$ _]". }
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim_guarded in Hsim.
+    eapply sat_mono in Hsim.
+    - eapply sat_bupd in Hsim.
+      eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
+      eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
+      eapply sat_exists in Hsim as [J Hsim]; exists J.
+      eapply sat_sep in Hsim as [Hsim Hdone].
+      split; first by eapply sat_elim.
+      exact Hsim.
+    - simpl; clear Hsim.
+      iIntros "(#Hprog & SI & Hsims)".
+      iPoseProof (prog_rel_guarded_internal_target
+        with "Hprog") as "#Hfun".
+      iPoseProof (big_sepL2_insert_acc with "Hsims") as
+        "[Hsim Hpost]"; eauto.
+      iMod (open_sim_internal_step p_t p_s σ_t σ_s T_s
+          i e_t e_s empty_ectx e_t' σ_t' efs_t
+          Hprim with "Hfun SI Hsim") as
+        "[(%Hno_forks & SI & Hsim) | Hstep]".
+      { by rewrite fill_empty. }
+      { exact Hsafe. }
+      + subst efs_t.
+        iModIntro. iExists T_s, σ_s, [].
+        iSplitL "Hprog SI Hsim Hpost".
+        { iFrame "Hprog SI".
+          iSpecialize ("Hpost" $! e_t' e_s with "Hsim").
+          rewrite app_nil_r.
+          rewrite (list_insert_id T_s i e_s) //. }
+        iPureIntro. constructor.
+      + iDestruct "Hstep" as
+          (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim_s)
+          "(SI & Hsim & Hforks)".
+        rewrite fill_empty.
+        eapply no_forks_then_prim_step_pool_steps
+          in Hnfs as (J & Hsteps & _); eauto.
+        iModIntro.
+        iExists (<[i:=e_s'']> T_s ++ efs_s), σ_s'', J.
+        iSplitL "Hprog SI Hsim Hpost Hforks".
+        { iFrame "Hprog SI".
+          iSpecialize ("Hpost" $! e_t' e_s'' with "Hsim").
+          iApply (big_sepL2_app with "Hpost [Hforks]").
+          by rewrite length_insert Hlen. }
+        iPureIntro. exact Hsteps.
+  Qed.
+
+  Lemma open_msim_length T_t σ_t T_s σ_s :
+    open_msim T_t σ_t T_s σ_s →
+    length T_t = length T_s.
+  Proof.
+    intros Hsim. eapply sat_elim, sat_mono, Hsim.
+    iIntros "(_ & Hsims)". rewrite big_sepL2_alt.
+    iDestruct "Hsims" as "[$ _]".
+  Qed.
+
+  (** A related target thread cannot be stuck, provided any *actual*
+      external call satisfies the boundary ABI guard.  Defined calls and
+      ordinary instructions use the open [sim_expr] as usual; only the
+      missing-function branch inspects source safety. *)
+  Lemma open_msim_guarded_not_stuck
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s i e_t :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some e_t →
+    (∀ f K v, e_t = fill K (of_call f v) →
+       p_t !! f = None → arg_guard v) →
+    not_stuck p_t e_t σ_t.
+  Proof.
+    intros Hsim Hsafe Hlook Hguard.
+    pose proof (open_msim_guarded_to_open
+      arg_guard T_t σ_t T_s σ_s Hsim) as Hplain.
+    eapply open_msim_length in Hplain as Hlen.
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim_guarded in Hsim.
+    eapply sat_elim, sat_bupd, sat_mono, Hsim.
+    iIntros "(#Hprog & SI & Hsims)".
+    iPoseProof (big_sepL2_insert_acc with "Hsims") as
+      "[Hsim _]"; eauto.
+    rewrite sim_expr_unfold.
+    iMod ("Hsim" $! p_t σ_t p_s σ_s T_s empty_ectx
+      with "[$SI]") as "[Hval | [Hstep | Hcall]]".
+    { iPureIntro. split; [by rewrite fill_empty | exact Hsafe]. }
+    - iDestruct "Hval" as (e_s' σ_s' Hnfs) "[SI Hpost]".
+      iDestruct "Hpost" as (v_t v_s Heq_t Heq_s) "Hrel".
+      iModIntro. iPureIntro. left.
+      rewrite Heq_t to_of_val. eauto.
+    - iDestruct "Hstep" as "[%Hred _]".
+      iModIntro. iPureIntro. by right.
+    - iDestruct "Hcall" as (f K_t v_t K_s' v_s σ_s')
+        "(%Heq & %Hnfs & Harg & SI & Hcont)".
+      destruct (p_t !! f) as [fn_t|] eqn:Htarget.
+      + iModIntro. iPureIntro. right.
+        unfold reducible. rewrite Heq.
+        eexists (fill K_t (apply_func fn_t v_t)), σ_t, [], None.
+        apply fill_prim_step, base_prim_step.
+        by apply call_base_step_intro.
+      + pose proof (Hguard f K_t v_t Heq Htarget) as Hfree.
+        iDestruct (@guarded_external_value_eq
+          PROP Λ (λ π v_t v_s, ext_rel π v_t v_s)
+          arg_guard Habi i v_t v_s with "[%] Harg") as %Heq_arg.
+        { exact Hfree. }
+        subst v_s.
+        eapply no_forks_pool_steps in Hnfs as (J & Hsteps & _);
+          last exact Hlook_s.
+        eapply (pool_safe_call_in_prg) in Hsafe as
+          [(fn_s & Hsource) | (Hsource & (ret & Hafter))].
+        * iDestruct ("Hprog" $! f) as "[Hknown _]".
+          iDestruct ("Hknown" $! fn_s Hsource) as
+            (fn_t) "[%Hlookup _]".
+          rewrite Htarget in Hlookup. discriminate.
+        * iModIntro. iPureIntro. right.
+          unfold reducible. rewrite Heq.
+          eexists (fill K_t (of_val ret)), σ_t, [],
+            (Some (ExtEvent f v_t ret)).
+          apply fill_prim_step, base_prim_step.
+          by apply call_base_step_intro_no_body.
+        * exact Hsteps.
+        * apply list_lookup_insert_eq.
+          by eapply lookup_lt_Some.
+  Qed.
+
+  (** Preserve the entire open meta-simulation on an arbitrary actual
+      non-call target primitive step.  Neither the target nor source
+      instructions are case-split; both the target stuttering and
+      synchronized-source-step alternatives come from [sim_expr]. *)
+  Lemma open_msim_noncall_step
+      T_t σ_t T_s σ_s i (e_t e_t' : expr Λ)
+      (σ_t' : state Λ) (efs_t : list (expr Λ)) :
+    open_msim T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some e_t →
+    prim_step p_t e_t σ_t e_t' σ_t' efs_t None →
+    (∀ f K v, e_t ≠ fill K (of_call f v)) →
+    ∃ T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [] ∧
+      open_msim (<[i := e_t']> T_t ++ efs_t) σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hlook Hprim Hnoncall.
+    eapply open_msim_length in Hsim as Hlen.
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim in Hsim.
+    eapply sat_mono in Hsim.
+    - eapply sat_bupd in Hsim.
+      eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
+      eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
+      eapply sat_exists in Hsim as [J Hsim]; exists J.
+      eapply sat_sep in Hsim as [Hsim Hdone].
+      split; first by eapply sat_elim.
+      exact Hsim.
+    - simpl; clear Hsim.
+      iIntros "(SI & Hsims)".
+    iPoseProof (big_sepL2_insert_acc with "Hsims") as
+        "[Hsim Hpost]"; eauto.
+      iMod (open_sim_noncall_step p_t p_s σ_t σ_s T_s
+          i e_t e_s empty_ectx e_t' σ_t' efs_t
+          Hprim Hnoncall with "SI Hsim") as
+        "[(%Hno_forks & SI & Hsim) | Hstep]".
+      { by rewrite fill_empty. }
+      { exact Hsafe. }
+      + subst efs_t.
+        iModIntro. iExists T_s, σ_s, [].
+        iSplitL "SI Hsim Hpost".
+        { iFrame "SI".
+          iSpecialize ("Hpost" $! e_t' e_s with "Hsim").
+          rewrite app_nil_r.
+          rewrite (list_insert_id T_s i e_s) //. }
+        iPureIntro. constructor.
+      + iDestruct "Hstep" as
+          (e_s' e_s'' σ_s' σ_s'' efs_s Hnfs Hprim_s)
+          "(SI & Hsim & Hforks)".
+        rewrite fill_empty.
+        eapply no_forks_then_prim_step_pool_steps
+          in Hnfs as (J & Hsteps & _); eauto.
+        iModIntro.
+        iExists (<[i:=e_s'']> T_s ++ efs_s), σ_s'', J.
+        iSplitL "SI Hsim Hpost Hforks".
+        { iFrame "SI".
+          iSpecialize ("Hpost" $! e_t' e_s'' with "Hsim").
+          iApply (big_sepL2_app with "Hpost [Hforks]").
+          by rewrite length_insert Hlen. }
+        iPureIntro. exact Hsteps.
+  Qed.
+
+  (** External target steps also preserve the *same* open meta-simulation.
+      The caller must justify the guard for the actually reached target
+      expression; unlike legacy closed adequacy there is no unconditional
+      axiom about all values related by [ext_rel].  This result handles
+      the source's silent prefix, matched observable event, and the
+      continuation of the original open simulation in one rule. *)
+  Lemma open_msim_external_step
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s i (e_t e_t' : expr Λ)
+      (σ_t' : state Λ) (efs_t : list (expr Λ)) ev :
+    open_msim T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some e_t →
+    prim_step p_t e_t σ_t e_t' σ_t' efs_t (Some ev) →
+    (∀ f K v, e_t = fill K (of_call f v) →
+       p_t !! f = None → arg_guard v) →
+    (∀ f, p_t !! f = None → p_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+       after_external ret f arg → arg_guard ret) →
+    ∃ T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [ev] ∧
+      open_msim (<[i := e_t']> T_t) σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hlook Hprim Hguard Hdomain Hreturns.
+    eapply open_msim_length in Hsim as Hlen.
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim in Hsim.
+    eapply sat_mono in Hsim.
+    - eapply sat_bupd in Hsim.
+      eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
+      eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
+      eapply sat_exists in Hsim as [J Hsim]; exists J.
+      eapply sat_sep in Hsim as [Hsim Hdone].
+      split; first by eapply sat_elim.
+      exact Hsim.
+    - simpl; clear Hsim.
+      iIntros "(SI & Hsims)".
+      iPoseProof (big_sepL2_insert_acc with "Hsims") as
+        "[Hsim Hpost]"; eauto.
+      iMod (open_sim_external_step_abi
+          arg_guard Habi p_t p_s σ_t σ_s T_s
+          i e_t e_s empty_ectx e_t' σ_t' efs_t ev
+          Hguard Hdomain Hreturns Hprim with "SI Hsim") as
+        (f K_t v_t K_s' v_s σ_s_call ret_t)
+        "(%He_t & %He_t' & %Htarget & %Hnone & %Heq_arg & %Hev &
+          %Hnfs & %Hafter & %Hprim_s & SI & Hsim)".
+      { by rewrite fill_empty. }
+      { exact Hsafe. }
+      destruct Htarget as [Hσ_t' Hefs].
+      subst e_t' σ_t' efs_t.
+      pose proof (no_forks_then_prim_step_pool_steps
+        T_s i p_s e_s σ_s
+        (fill K_s' (of_call f v_s)) σ_s_call
+        (fill K_s' (of_val ret_t)) σ_s_call
+        [] (Some ev) Hnfs Hprim_s Hlook_s)
+        as (J & Hsteps & _).
+      assert (Hsteps_src :
+        pool_steps p_s T_s σ_s J
+          (<[i := fill K_s' (of_val ret_t)]> T_s) σ_s_call [ev]).
+      { rewrite app_nil_r in Hsteps.
+        simpl in Hsteps. exact Hsteps. }
+      assert (Hlook_inter :
+        (<[i := fill K_s' (of_call f v_s)]> T_s) !! i =
+          Some (fill K_s' (of_call f v_s))).
+      { apply list_lookup_insert_eq.
+        by eapply lookup_lt_Some. }
+      assert (Hev_s : ev = ExtEvent f v_s ret_t).
+      { rewrite -Heq_arg. exact Hev. }
+      assert (Hprim_any : ∀ σ,
+        prim_step p_s (fill K_s' (of_call f v_s)) σ
+          (fill K_s' (of_val ret_t)) σ [] (Some ev)).
+      { intros σ. rewrite Hev_s.
+        apply Prim_step'.
+        eapply call_base_step_intro_no_body; eauto.
+        destruct Hnone as [_ Hnone_s]. exact Hnone_s. }
+      iEval (rewrite fill_empty) in "SI".
+      iPoseProof (state_interp_pure_prim_step
+          p_t σ_t p_s σ_s_call
+          (fill K_s' (of_call f v_s))
+          (<[i := fill K_s' (of_call f v_s)]> T_s) i
+          (fill K_s' (of_val ret_t)) (Some ev)
+          Hlook_inter Hprim_any with "SI") as "SI".
+      iEval (rewrite list_insert_insert_eq) in "SI".
+      iModIntro.
+      iExists (<[i := fill K_s' (of_val ret_t)]> T_s), σ_s_call, J.
+      iSplitL "SI Hsim Hpost".
+      { iFrame "SI".
+        iSpecialize ("Hpost" $! (fill K_t (of_val ret_t))
+          (fill K_s' (of_val ret_t)) with "Hsim").
+        iExact "Hpost". }
+      iPureIntro. exact Hsteps_src.
+  Qed.
+
+  (** The guarded program relation survives a matched external event.
+      This uses exactly the same runtime ABI proof as
+      [open_msim_external_step], but keeps the persistent function
+      relation available for subsequent known-function calls. *)
+  Lemma open_msim_guarded_external_step
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s i (e_t e_t' : expr Λ)
+      (σ_t' : state Λ) (efs_t : list (expr Λ)) ev :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some e_t →
+    prim_step p_t e_t σ_t e_t' σ_t' efs_t (Some ev) →
+    (∀ f K v, e_t = fill K (of_call f v) →
+       p_t !! f = None → arg_guard v) →
+    (∀ f, p_t !! f = None → p_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+       after_external ret f arg → arg_guard ret) →
+    ∃ T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [ev] ∧
+      open_msim_guarded arg_guard
+        (<[i := e_t']> T_t) σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hlook Hprim Hguard Hdomain Hreturns.
+    pose proof (open_msim_guarded_to_open
+      arg_guard T_t σ_t T_s σ_s Hsim) as Hplain.
+    eapply open_msim_length in Hplain as Hlen.
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim_guarded in Hsim.
+    eapply sat_mono in Hsim.
+    - eapply sat_bupd in Hsim.
+      eapply sat_exists in Hsim as [T_s' Hsim]; exists T_s'.
+      eapply sat_exists in Hsim as [σ_s' Hsim]; exists σ_s'.
+      eapply sat_exists in Hsim as [J Hsim]; exists J.
+      eapply sat_sep in Hsim as [Hsim Hdone].
+      split; first by eapply sat_elim.
+      exact Hsim.
+    - simpl; clear Hsim.
+      iIntros "(#Hprog & SI & Hsims)".
+      iPoseProof (big_sepL2_insert_acc with "Hsims") as
+        "[Hsim Hpost]"; eauto.
+      iMod (open_sim_external_step_abi
+          arg_guard Habi p_t p_s σ_t σ_s T_s
+          i e_t e_s empty_ectx e_t' σ_t' efs_t ev
+          Hguard Hdomain Hreturns Hprim with "SI Hsim") as
+        (f K_t v_t K_s' v_s σ_s_call ret_t)
+        "(%He_t & %He_t' & %Htarget & %Hnone & %Heq_arg & %Hev &
+          %Hnfs & %Hafter & %Hprim_s & SI & Hsim)".
+      { by rewrite fill_empty. }
+      { exact Hsafe. }
+      destruct Htarget as [Hσ_t' Hefs].
+      subst e_t' σ_t' efs_t.
+      pose proof (no_forks_then_prim_step_pool_steps
+        T_s i p_s e_s σ_s
+        (fill K_s' (of_call f v_s)) σ_s_call
+        (fill K_s' (of_val ret_t)) σ_s_call
+        [] (Some ev) Hnfs Hprim_s Hlook_s)
+        as (J & Hsteps & _).
+      assert (Hsteps_src :
+        pool_steps p_s T_s σ_s J
+          (<[i := fill K_s' (of_val ret_t)]> T_s) σ_s_call [ev]).
+      { rewrite app_nil_r in Hsteps.
+        simpl in Hsteps. exact Hsteps. }
+      assert (Hlook_inter :
+        (<[i := fill K_s' (of_call f v_s)]> T_s) !! i =
+          Some (fill K_s' (of_call f v_s))).
+      { apply list_lookup_insert_eq.
+        by eapply lookup_lt_Some. }
+      assert (Hev_s : ev = ExtEvent f v_s ret_t).
+      { rewrite -Heq_arg. exact Hev. }
+      assert (Hprim_any : ∀ σ,
+        prim_step p_s (fill K_s' (of_call f v_s)) σ
+          (fill K_s' (of_val ret_t)) σ [] (Some ev)).
+      { intros σ. rewrite Hev_s.
+        apply Prim_step'.
+        eapply call_base_step_intro_no_body; eauto.
+        destruct Hnone as [_ Hnone_s]. exact Hnone_s. }
+      iEval (rewrite fill_empty) in "SI".
+      iPoseProof (state_interp_pure_prim_step
+          p_t σ_t p_s σ_s_call
+          (fill K_s' (of_call f v_s))
+          (<[i := fill K_s' (of_call f v_s)]> T_s) i
+          (fill K_s' (of_val ret_t)) (Some ev)
+          Hlook_inter Hprim_any with "SI") as "SI".
+      iEval (rewrite list_insert_insert_eq) in "SI".
+      iModIntro.
+      iExists (<[i := fill K_s' (of_val ret_t)]> T_s), σ_s_call, J.
+      iSplitL "Hprog SI Hsim Hpost".
+      { iFrame "Hprog SI".
+        iSpecialize ("Hpost" $! (fill K_t (of_val ret_t))
+          (fill K_s' (of_val ret_t)) with "Hsim").
+        iExact "Hpost". }
+      iPureIntro. exact Hsteps_src.
+  Qed.
+
+  (** Termination/return projection for the open meta-simulation.
+      A target value cannot take an internal step or be a call redex.
+      The existing [sim_expr] base case therefore produces the source
+      silent prefix, a source return value, and its [ext_rel] proof.
+      This is the observation needed for target-first convergence,
+      without ever closing the open simulation. *)
+  Lemma open_msim_return_value
+      T_t σ_t T_s σ_s i (v_t : val Λ) :
+    open_msim T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some (of_val v_t) →
+    sat (∃ v_s T_s' σ_s' J,
+      ⌜pool_steps p_s T_s σ_s J T_s' σ_s' [] ∧
+        T_s' !! i = Some (of_val v_s)⌝ ∗
+      state_interp p_t σ_t p_s σ_s' T_s' ∗
+      ext_rel i v_t v_s).
+  Proof.
+    intros Hsim Hsafe Hlook_t.
+    eapply open_msim_length in Hsim as Hlen.
+    assert (is_Some (T_s !! i)) as [e_s Hlook_s].
+    { eapply lookup_lt_is_Some; rewrite -Hlen;
+        eapply lookup_lt_is_Some; eauto. }
+    rewrite /open_msim in Hsim.
+    eapply sat_bupd.
+    eapply sat_mono, Hsim.
+    iIntros "(SI & Hsims)".
+      iPoseProof (big_sepL2_insert_acc with "Hsims") as
+        "[Hsim _]"; eauto.
+      rewrite sim_expr_unfold.
+      iMod ("Hsim" $! p_t σ_t p_s σ_s T_s empty_ectx
+            with "[$SI]") as
+        "[Hbase | [Hstep | Hcall]]".
+      { iPureIntro. split; [by rewrite fill_empty | exact Hsafe]. }
+      + iDestruct "Hbase" as (e_s' σ_s' Hnfs) "(SI & Hpost)".
+        iDestruct "Hpost" as (v_t' v_s Heq_t Heq_s) "Hval".
+        apply of_val_inj in Heq_t as Heq_val.
+        subst v_t' e_s'.
+        eapply no_forks_pool_steps in Hnfs as (J & Hsteps & _);
+          last exact Hlook_s.
+        iEval (rewrite fill_empty) in "SI".
+        iModIntro.
+        iExists v_s, (<[i:=of_val v_s]> T_s), σ_s', J.
+        iSplitR "SI Hval".
+        { iPureIntro.
+          split; first exact Hsteps.
+          apply list_lookup_insert_eq.
+          by eapply lookup_lt_Some. }
+        iFrame "SI Hval".
+      + iDestruct "Hstep" as "[%Hred _]".
+        destruct Hred as (e_t' & σ_t' & efs_t & eo & Hprim).
+        exfalso. by eapply val_prim_step.
+      + iDestruct "Hcall" as
+          (f K_t v_t' K_s' v_s σ_s')
+          "(%He_t & _)".
+        apply (f_equal to_val) in He_t.
+        rewrite to_of_val in He_t.
+        rewrite fill_not_val in He_t.
+        * discriminate He_t.
+        * rewrite /of_call. apply to_val_of_call.
+  Qed.
+
+  (** The traditional adequacy-facing formulation: move the source
+      return witnesses and its actual silent execution out of [sat],
+      retaining the linear state interpretation and related return
+      value together inside [sat]. *)
+  Lemma open_msim_return
+      T_t σ_t T_s σ_s i (v_t : val Λ) :
+    open_msim T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some (of_val v_t) →
+    ∃ v_s T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [] ∧
+      T_s' !! i = Some (of_val v_s) ∧
+      sat (state_interp p_t σ_t p_s σ_s' T_s' ∗
+        ext_rel i v_t v_s).
+  Proof.
+    intros Hsim Hsafe Hlook.
+    pose proof (open_msim_return_value
+      T_t σ_t T_s σ_s i v_t Hsim Hsafe Hlook) as Hret.
+    eapply sat_exists in Hret as [v_s Hret]; exists v_s.
+    eapply sat_exists in Hret as [T_s' Hret]; exists T_s'.
+    eapply sat_exists in Hret as [σ_s' Hret]; exists σ_s'.
+    eapply sat_exists in Hret as [J Hret]; exists J.
+    eapply sat_sep in Hret as [Hp Hret].
+    eapply sat_elim in Hp.
+    destruct Hp as [Hsteps Hlook_s].
+    repeat split; [exact Hsteps | exact Hlook_s | exact Hret].
+  Qed.
+
+  (** The return theorem for the strengthened invariant; it needs no
+      additional assumption about the body or the external ABI. *)
+  Lemma open_msim_guarded_return
+      arg_guard T_t σ_t T_s σ_s i (v_t : val Λ) :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    T_t !! i = Some (of_val v_t) →
+    ∃ v_s T_s' σ_s' J,
+      pool_steps p_s T_s σ_s J T_s' σ_s' [] ∧
+      T_s' !! i = Some (of_val v_s) ∧
+      sat (state_interp p_t σ_t p_s σ_s' T_s' ∗
+        ext_rel i v_t v_s).
+  Proof.
+    intros Hsim Hsafe Hlook.
+    eapply open_msim_return; eauto.
+    by eapply open_msim_guarded_to_open.
+  Qed.
+
+  (** One operational target pool step, matched by a concrete source
+      execution, preserving the same strengthened meta-simulation for
+      both internal and external events.  [Hguard] applies only to the
+      *actual* reached target thread.  REVAL's no-fork property is
+      needed solely to identify the target pool after an external step;
+      the internal branch still supports arbitrary matching forks. *)
+  Lemma open_msim_guarded_step
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s i T_t' σ_t' eo :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    pool_step p_t T_t σ_t i T_t' σ_t' eo →
+    (∀ e_t f K v, T_t !! i = Some e_t →
+      e_t = fill K (of_call f v) →
+      p_t !! f = None → arg_guard v) →
+    (∀ f, p_t !! f = None → p_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+       after_external ret f arg → arg_guard ret) →
+    (∀ e σ e' σ' efs ev,
+       prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    ∃ T_s' σ_s' J tr,
+      pool_steps p_s T_s σ_s J T_s' σ_s' tr ∧
+      TraceRel (match eo with None => [] | Some ev => [ev] end) tr ∧
+      open_msim_guarded arg_guard T_t' σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hstep Hguard Hdomain Hreturns Hext_nofork.
+    apply pool_step_iff in Hstep.
+    destruct Hstep as (e_t & e_t' & efs & Hprim & Hlook & ->).
+    destruct eo as [ev|].
+    - assert (Hnil : efs = []) by
+        (eapply Hext_nofork; exact Hprim).
+      subst efs.
+      destruct (open_msim_guarded_external_step
+        arg_guard Habi T_t σ_t T_s σ_s i e_t e_t'
+        σ_t' [] ev Hsim Hsafe Hlook Hprim
+        (λ f K v Heq Hnone,
+          Hguard e_t f K v Hlook Heq Hnone)
+        Hdomain Hreturns) as
+        (T_s' & σ_s' & J & Hsteps & Hsim').
+      exists T_s', σ_s', J, [ev].
+      rewrite app_nil_r.
+      repeat split; [exact Hsteps | apply trace_rel_reflexive
+                    | exact Hsim'].
+    - destruct (open_msim_guarded_internal_step
+        arg_guard T_t σ_t T_s σ_s i e_t e_t' σ_t' efs
+        Hsim Hsafe Hlook Hprim) as
+        (T_s' & σ_s' & J & Hsteps & Hsim').
+      exists T_s', σ_s', J, [].
+      repeat split; [exact Hsteps | apply trace_rel_reflexive
+                    | exact Hsim'].
+  Qed.
+
+  (** The ABI guard is a property of *reachable target calls*, not an
+      assertion about all internally related values.  Quantifying over
+      target prefixes lets the induction below pass exactly the needed
+      guard to each real external step. *)
+  Definition reachable_call_guard (arg_guard : val Λ → Prop)
+      (T_t0 : tpool Λ) (σ_t0 : state Λ) : Prop :=
+    ∀ T_t σ_t I tr i e_t f K v,
+      pool_steps p_t T_t0 σ_t0 I T_t σ_t tr →
+      T_t !! i = Some e_t →
+      e_t = fill K (of_call f v) →
+      p_t !! f = None → arg_guard v.
+
+  (** Finite target execution, including calls to defined functions,
+      allocation/frees, forks, stuttering and external events, is matched
+      by a concrete source execution.  The strengthened open simulation
+      and the program relation survive *every* step.  In particular this
+      statement never appeals to the legacy closed simulation or to its
+      unconditional external-value axioms. *)
+  Lemma open_msim_guarded_steps
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s I T_t' σ_t' tr_t :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+    reachable_call_guard arg_guard T_t σ_t →
+    (∀ f, p_t !! f = None → p_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+      after_external ret f arg → arg_guard ret) →
+    (∀ e σ e' σ' efs ev,
+      prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    ∃ T_s' σ_s' J tr_s,
+      pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
+      TraceRel tr_t tr_s ∧
+      open_msim_guarded arg_guard T_t' σ_t' T_s' σ_s'.
+  Proof.
+    intros Hsim Hsafe Hsteps Hguard Hdomain Hreturns Hext_nofork.
+    induction Hsteps as
+      [T_t σ_t | T_t T_t' T_t'' σ_t σ_t' σ_t'' i I eo tr
+         Hstep Hsteps IH]
+      in T_s, σ_s, Hsim, Hsafe, Hguard |- *.
+    - exists T_s, σ_s, [], [].
+      repeat split; [constructor | apply trace_rel_reflexive | done].
+    - assert (Hcall_guard :
+        ∀ e_t f K v, T_t !! i = Some e_t →
+          e_t = fill K (of_call f v) →
+          p_t !! f = None → arg_guard v).
+      { intros e_t f K v Hlook Heq Hnone.
+        eapply (Hguard T_t σ_t [] [] i e_t f K v);
+          eauto using Pool_steps_refl. }
+      destruct (open_msim_guarded_step
+        arg_guard Habi T_t σ_t T_s σ_s i T_t' σ_t' eo
+        Hsim Hsafe Hstep Hcall_guard Hdomain Hreturns Hext_nofork)
+        as (T_s1 & σ_s1 & J1 & tr_s1 & Hsrc1 & Htr1 & Hsim1).
+      assert (Hguard1 : reachable_call_guard arg_guard T_t' σ_t').
+      { intros T_cur σ_cur I_cur tr_cur j e f K v Hpre Hlook Heq Hnone.
+        eapply (Hguard T_cur σ_cur (i :: I_cur)
+          (match eo with None => tr_cur | Some ev => ev :: tr_cur end)
+          j e f K v); eauto.
+        by eapply Pool_steps_step. }
+      destruct (IH T_s1 σ_s1 Hsim1
+        (pool_steps_safe _ _ _ _ _ _ _ Hsrc1 Hsafe) Hguard1)
+        as (T_s2 & σ_s2 & J2 & tr_s2 & Hsrc2 & Htr2 & Hsim2).
+      exists T_s2, σ_s2, (J1 ++ J2), (tr_s1 ++ tr_s2).
+      split; first by eapply pool_steps_trans; eauto.
+      split; last exact Hsim2.
+      apply trace_rel_eq in Htr1.
+      apply trace_rel_eq in Htr2.
+      subst tr_s1 tr_s2.
+      destruct eo; simpl; apply trace_rel_reflexive.
+  Qed.
+  (** Safety of the target follows by simulating each reachable finite
+      prefix and inspecting the resulting open simulation.  Both known
+      and missing-function calls are covered, with external values
+      compared only at guarded call sites. *)
+  Lemma open_msim_guarded_safety
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      T_t σ_t T_s σ_s :
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s →
+    pool_safe p_s T_s σ_s →
+    reachable_call_guard arg_guard T_t σ_t →
+    (∀ f, p_t !! f = None → p_s !! f = None) →
+    (∀ f arg ret, arg_guard arg →
+      after_external ret f arg → arg_guard ret) →
+    (∀ e σ e' σ' efs ev,
+      prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    pool_safe p_t T_t σ_t.
+  Proof.
+    intros Hsim Hsafe Hguard Hdomain Hreturns Hext_nofork.
+    intros T_t' σ_t' I tr Hsteps e_t i Hlook.
+    destruct (open_msim_guarded_steps
+      arg_guard Habi T_t σ_t T_s σ_s I T_t' σ_t' tr
+      Hsim Hsafe Hsteps Hguard Hdomain Hreturns Hext_nofork)
+      as (T_s' & σ_s' & J & tr_s & Hsrc & Htr & Hsim').
+    eapply (open_msim_guarded_not_stuck arg_guard Habi
+      T_t' σ_t' T_s' σ_s' i e_t).
+    - exact Hsim'.
+    - eapply pool_steps_safe; eauto.
+    - exact Hlook.
+    - intros f K v Heq Hnone.
+      eapply (Hguard T_t' σ_t' I tr i e_t f K v); eauto.
+  Qed.
+
+  (** Reachable one-thread guarded states retain precisely the resources
+      needed to resume the forward simulation.  Keeping the call guard
+      in the relation makes it hereditary under finite target prefixes. *)
+  Definition guarded_ranked_state
+      (arg_guard : val Λ → Prop)
+      (T_t : tpool Λ) (σ_t : state Λ)
+      (T_s : tpool Λ) (σ_s : state Λ) : Prop :=
+    open_msim_guarded arg_guard T_t σ_t T_s σ_s ∧
+    pool_safe p_s T_s σ_s ∧
+    reachable_call_guard arg_guard T_t σ_t ∧
+    length T_t = 1 ∧ length T_s = 1.
+
+  (** The rank is the only new ingredient missing from the existing
+      finite-step guarded adequacy.  If a fair target chunk is matched
+      by zero source steps, the rank must strictly decrease.  Under
+      this local well-foundedness condition the source diverges fairly.
+      In particular no legacy [csim_expr] is assumed here. *)
+  Lemma open_msim_guarded_ranked_fair_divergence
+      (arg_guard : val Λ → Prop)
+      (Habi : guardedExternalRel
+        (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
+      (Hdomain : ∀ f, p_t !! f = None → p_s !! f = None)
+      (Hreturns : ∀ f arg ret, arg_guard arg →
+        after_external ret f arg → arg_guard ret)
+      (Hnofork_t : ∀ e σ e' σ' efs eo,
+        prim_step p_t e σ e' σ' efs eo → efs = [])
+      (Hnofork_s : ∀ e σ e' σ' efs eo,
+        prim_step p_s e σ e' σ' efs eo → efs = [])
+      (rank : tpool Λ → state Λ → tpool Λ → state Λ → nat)
+      (Hrank : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t
+                T_s' σ_s' tr_s,
+        guarded_ranked_state arg_guard T_t σ_t T_s σ_s →
+        pool_steps p_t T_t σ_t I T_t' σ_t' tr_t →
+        ∅ ⊂ active_threads T_t ⊆ list_to_set I →
+        pool_steps p_s T_s σ_s [] T_s' σ_s' tr_s →
+        guarded_ranked_state arg_guard T_t' σ_t' T_s' σ_s' →
+        rank T_t' σ_t' T_s' σ_s' <
+          rank T_t σ_t T_s σ_s)
+      T_t σ_t T_s σ_s :
+    guarded_ranked_state arg_guard T_t σ_t T_s σ_s →
+    fair_div p_t T_t σ_t →
+    fair_div p_s T_s σ_s.
+  Proof.
+    intros HR Hfair.
+    assert (Hsafe_t : pool_safe p_t T_t σ_t).
+    { destruct HR as (Hsim & Hsafe & Hguard & _).
+      eapply (open_msim_guarded_safety
+        arg_guard Habi T_t σ_t T_s σ_s
+        Hsim Hsafe Hguard Hdomain Hreturns).
+      intros e σ e' σ' efs ev Hprim.
+      eapply Hnofork_t; exact Hprim. }
+    apply fair_div_coind_traditional.
+    eapply (ranked_singleton_fair_divergence
+      p_t p_s (guarded_ranked_state arg_guard) rank).
+    - intros U_t ρ_t U_s ρ_s
+        (_ & _ & _ & _ & Hlen).
+      destruct U_s as [|e_s U_s]; simpl in Hlen;
+        first lia.
+      destruct U_s as [|e_s' U_s]; simpl in Hlen;
+        last lia.
+      eexists; reflexivity.
+    - intros U_t ρ_t U_s ρ_s I U_t' ρ_t' tr_t
+        (Hsim & Hsafe & Hguard & Hlen_t & Hlen_s)
+        Hsteps _.
+      destruct (open_msim_guarded_steps
+        arg_guard Habi U_t ρ_t U_s ρ_s I U_t' ρ_t' tr_t
+        Hsim Hsafe Hsteps Hguard Hdomain Hreturns
+        (λ e σ e' σ' efs ev Hprim,
+          Hnofork_t e σ e' σ' efs (Some ev) Hprim))
+        as (U_s' & ρ_s' & J & tr_s & Hsrc & _ & Hsim').
+      exists U_s', ρ_s', J, tr_s.
+      split; first exact Hsrc.
+      repeat split.
+      + exact Hsim'.
+      + eapply pool_steps_safe; eauto.
+      + intros V_t η_t K tr i e f C v Hprefix Hlook Heq Hnone.
+        eapply (Hguard V_t η_t (I ++ K) (tr_t ++ tr)
+          i e f C v); eauto.
+        eapply pool_steps_trans; eauto.
+      + rewrite (nofork_pool_steps_length
+          p_t U_t ρ_t I U_t' ρ_t' tr_t Hnofork_t Hsteps).
+        exact Hlen_t.
+      + rewrite (nofork_pool_steps_length
+          p_s U_s ρ_s J U_s' ρ_s' tr_s Hnofork_s Hsrc).
+        exact Hlen_s.
+    - exact Hrank.
+    - exact HR.
+    - eapply fair_div_to_fair_div_coind; eauto.
+  Qed.
+End open_meta_level_simulation.
+
 Section adequacy_statement.
 
   Context {PROP : bi} `{!BiBUpd PROP, !BiAffine PROP, !BiPureForall PROP, !BiPersistentlyForall PROP}.
@@ -451,7 +1318,7 @@ Section adequacy_statement.
       (* Assuming the initial states are picked from I. *)
       ⌜I σ_t σ_s⌝ -∗
       (* Delay the choice of the simulation parameters *)
-      |==> ∃ `(simulirisGS PROP Λ),
+      |==> ∃ `(simulirisGS PROP Λ), ∃ (legacy : legacyExternalEqGS),
       (* The programs are related *)
       prog_rel p_t p_s ∗
       (* The initial states satisfy the state interpretation *)
@@ -475,6 +1342,7 @@ Section adequacy_statement.
       eapply sat_wand in Hsat; [| by iPureIntro].
       eapply sat_bupd in Hsat.
       eapply sat_exists in Hsat as [simG Hsat].
+      eapply sat_exists in Hsat as [legacy Hsat].
       assert (msim (sat:=sat_frame (sat:=sat) ((∀ v_s v_t : val Λ, ext_rel 0 v_t v_s -∗ ⌜O v_t v_s⌝))) p_t p_s [of_call main u] σ_t [of_call main u] σ_s ∅) as Hsim.
       { rewrite /msim /sat_frame. eapply sat_mono, Hsat.
         iIntros "(Hloc & SI & Hprogs & Hunit & $)". iFrame.
