@@ -431,8 +431,8 @@ Section specs.
       expressions which together make [program_state] an invariant of
       reduction:
 
-      (1) [expr_no_alloc]: no [AllocN] or [FreeN] anywhere — the heap
-          domain cannot grow or shrink during execution.
+      (1) [expr_no_alloc]: no [AllocN], [FreeN] or [Fork] anywhere — the
+          heap domain cannot grow or shrink, and no thread is forked.
       (2) [expr_locs_in_region]: every [LitLoc l] literal has [l] in the
           tracked region. Combined with [program_state]'s
           [heap_locs_in_region], this preserves that all loc-leaves of any
@@ -449,7 +449,12 @@ Section specs.
       preservation hypothesis, replacing what was previously an opaque
       caller obligation. *)
 
-  (** (1) No [AllocN] / [FreeN] in the expression. *)
+  (** (1) No [AllocN] / [FreeN] / [Fork] in the expression.  Excluding
+      [Fork] syntactically is what makes "no thread is ever forked" a
+      *provable* property of reachable executions (see
+      [no_alloc_reachable_nofork]); a premise quantifying over all
+      [prim_step]s would be unsatisfiable, because [ForkS] is a base step
+      of every program. *)
   Fixpoint expr_no_alloc (e : expr) : Prop :=
     match e with
     | Val _ | Var _ | GlobalVar _ => True
@@ -459,7 +464,8 @@ Section specs.
         expr_no_alloc e1 /\ expr_no_alloc e2
     | If e0 e1 e2 | Match e0 _ e1 _ e2 =>
         expr_no_alloc e0 /\ expr_no_alloc e1 /\ expr_no_alloc e2
-    | UnOp _ e | Fst e | Snd e | InjL e | InjR e | Fork e | Load _ e =>
+    | Fork _ => False
+    | UnOp _ e | Fst e | Snd e | InjL e | InjR e | Load _ e =>
         expr_no_alloc e
     end.
 
@@ -748,6 +754,90 @@ Section specs.
     - eapply IH; [exact Hfill |].
       eapply expr_no_alloc_fill_item_swap;
         [apply expr_no_alloc_fill_inv in Hfill; exact Hfill | exact He'].
+  Qed.
+
+  (** ====================================================================
+        Syntactic fork freedom
+
+      [expr_no_alloc] excludes [Fork], is preserved by every primitive
+      step of a program whose bodies satisfy it, and therefore yields
+      [reachable_nofork] for any initial thread pool of such expressions. *)
+  Definition prog_no_alloc (p : prog) : Prop :=
+    map_Forall (λ _ '(_, body), expr_no_alloc body) p.
+
+  Lemma expr_no_alloc_prim_step_nofork p e σ e' σ' efs eo :
+    expr_no_alloc e → prim_step p e σ e' σ' efs eo → efs = [].
+  Proof.
+    intros Hna Hstep.
+    inversion Hstep as [K e1 e2 σ1 σ2 e1' e2' efs0 eo0 He He' Hbs]; subst.
+    apply expr_no_alloc_fill_inv in Hna.
+    inversion Hbs; subst; try done; cbn in Hna; contradiction.
+  Qed.
+
+  Lemma expr_no_alloc_base_step p e σ e' σ' efs eo :
+    prog_no_alloc p → expr_no_alloc e →
+    base_step p e σ e' σ' efs eo → expr_no_alloc e'.
+  Proof.
+    intros Hp Hna Hbs.
+    (* [tauto] is avoided on purpose: it silently uses the section
+       variable [ext_funcs] as an inhabitant. *)
+    inversion Hbs; subst; cbn in *; try done;
+      repeat match goal with H : _ ∧ _ |- _ => destruct H end; try done.
+    all: try (split_and!; done).
+    all: try (match goal with |- expr_no_alloc (subst' ?b _ _) =>
+                destruct b; cbn; [done | by apply expr_no_alloc_subst] end).
+    (* CallKnownS *)
+    match goal with H : p !! _ = Some ?fn |- _ =>
+      pose proof (Hp _ _ H) as Hbody; destruct fn as [arg body] end.
+      unfold apply_func. cbn. apply expr_no_alloc_subst. exact Hbody.
+  Qed.
+
+  Lemma expr_no_alloc_prim_step p e σ e' σ' efs eo :
+    prog_no_alloc p → expr_no_alloc e →
+    prim_step p e σ e' σ' efs eo → expr_no_alloc e'.
+  Proof.
+    intros Hp Hna Hstep.
+    inversion Hstep as [K e1 e2 σ1 σ2 e1' e2' efs0 eo0 He He' Hbs]; subst.
+    eapply expr_no_alloc_fill_swap; [exact Hna |].
+    eapply expr_no_alloc_base_step; [exact Hp | | exact Hbs].
+    eapply expr_no_alloc_fill_inv; exact Hna.
+  Qed.
+
+  Lemma no_alloc_reachable_nofork p T σ :
+    prog_no_alloc p → Forall expr_no_alloc T → reachable_nofork p T σ.
+  Proof.
+    intros Hp HT I T' σ' tr i e e' σ'' efs eo Hs Hl Hprim.
+    revert HT Hl Hprim.
+    induction Hs as [T0 σ0 | T0 T1 T2 σ0 σ1 σ2 j J eo0 t Hstep Hrest IH];
+      intros HT Hl Hprim.
+    - eapply expr_no_alloc_prim_step_nofork; [|exact Hprim].
+      eapply Forall_lookup_1; [exact HT | exact Hl].
+    - apply pool_step_iff in Hstep as (e0 & e1 & efs1 & Hp1 & Hl1 & ->).
+      pose proof (Forall_lookup_1 _ _ _ _ HT Hl1) as Hna0.
+      rewrite (expr_no_alloc_prim_step_nofork _ _ _ _ _ _ _ Hna0 Hp1) app_nil_r
+        in IH |- *.
+      eapply IH; [| exact Hl | exact Hprim].
+      apply Forall_insert; [exact HT |].
+      eapply expr_no_alloc_prim_step; [exact Hp | exact Hna0 | exact Hp1].
+  Qed.
+
+  Lemma no_alloc_singleton_reachable_nofork p e σ :
+    prog_no_alloc p → expr_no_alloc e → reachable_nofork p [e] σ.
+  Proof. intros Hp He. apply no_alloc_reachable_nofork; [exact Hp | by constructor]. Qed.
+
+  Lemma wf_prog_no_alloc uid p e :
+    program_well_formed heap_by_uid uid p e → prog_no_alloc p.
+  Proof.
+    intros [_ Hwfp] f [x body] Hl.
+    destruct (Hwfp f (x, body) Hl) as [? _]. done.
+  Qed.
+
+  Lemma wf_reachable_nofork uid p e σ :
+    program_well_formed heap_by_uid uid p e → reachable_nofork p [e] σ.
+  Proof.
+    intros Hwf. apply no_alloc_singleton_reachable_nofork.
+    - by eapply wf_prog_no_alloc.
+    - destruct Hwf as [[? _] _]. done.
   Qed.
 
   Lemma expr_locs_in_region_fill_item_inv locs Ki e :
@@ -1936,7 +2026,7 @@ Section specs.
   Lemma no_fork_pool_steps_to_rtc
     (p : prog) (e : expr) (σ : state) (e' : expr) (σ' : state)
     (J : list uobj_id) (t : trace) :
-    (forall e0 σ0 e1 σ1 efs eo, prim_step p e0 σ0 e1 σ1 efs eo -> efs = []) →
+    reachable_nofork p [e] σ →
     pool_steps p [e] σ J [e'] σ' t →
     rtc (fun '(e0, σ0) '(e1, σ1) => hl_prim_step p e0 σ0 e1 σ1) (e, σ) (e', σ').
   Proof.
@@ -1950,14 +2040,27 @@ Section specs.
       subst. injection HT' as ->. apply rtc_refl.
     - (* step *)
       subst T0.
+      pose proof (reachable_nofork_step _ _ _ _ _ _ _ Hno_fork Hstep) as Hno_fork1.
       apply pool_step_iff in Hstep as (ex & ex' & efs & Hprim & Hlook & Hupd).
+      pose proof (reachable_nofork_now _ _ _ _ _ _ _ _ _ Hno_fork Hlook Hprim) as ->.
       simpl in Hlook. destruct i; [|destruct i; discriminate].
       injection Hlook as ->.
-      specialize (Hno_fork _ _ _ _ _ _ Hprim) as ->.
+      specialize (IH Hno_fork1).
       simpl in Hupd. subst T1.
       eapply (rtc_l _ (ex, σ0) (ex', σ1) (e_fin, σ2)).
       + exact (hl_prim_step_base p ex σ0 σ1 ex' [] eo Hprim).
       + exact (IH ex' e_fin eq_refl HT').
+  Qed.
+
+  (** The single thread reached by a target prefix does not fork. *)
+  Lemma reval_prefix_nofork (p : prog) (e_init : expr) σ_init J e_t σ_t tr e' σ' efs eo :
+    reachable_nofork p [e_init] σ_init →
+    pool_steps p [e_init] σ_init J [e_t] σ_t tr →
+    prim_step p e_t σ_t e' σ' efs eo → efs = [].
+  Proof.
+    intros Hnf Hpre Hprim.
+    eapply (reachable_nofork_now _ [e_t] σ_t 0); [| done | exact Hprim].
+    eapply reachable_nofork_steps; [exact Hnf | exact Hpre].
   Qed.
 
   (** Reachable external boundary ABI for the actual singleton thread-pool
@@ -1967,8 +2070,7 @@ Section specs.
       uid p e_init σ_init e_t σ_t
       (K_thread K_call : ectx) fname argv
       (J : list uobj_id) (t : trace) :
-    (forall e0 σ0 e1 σ1 efs eo,
-      prim_step p e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -1991,28 +2093,12 @@ Section specs.
       available inside the execution-level REVAL invariant. *)
   Lemma no_fork_singleton_pool_tail (p : prog) (e e' : expr)
       (σ σ' : state) (J : list nat) (T : list expr) (t : trace) :
-    (forall e0 σ0 e1 σ1 efs eo,
-       prim_step p e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p [e] σ ->
     pool_steps p [e] σ J (e' :: T) σ' t ->
     T = [].
   Proof.
     intros Hno_fork Hsteps.
-    assert (Hlen :
-      forall (T0 Tf : list expr) (σ0 σf : state)
-             (I : list nat) (tr : trace),
-        pool_steps p T0 σ0 I Tf σf tr ->
-        length T0 = 1 -> length Tf = 1).
-    { intros T0 Tf σ0 σf I tr Hpool.
-      induction Hpool as
-        [T0 σ0' | T0 T1 T2 σ0 σ1 σ2 i I0 eo t0 Hstep Hrest IH];
-        intros Hlen0.
-      - exact Hlen0.
-      - apply pool_step_iff in Hstep as
-          (ex & ex' & efs & Hprim & Hlook & Hupd).
-        specialize (Hno_fork _ _ _ _ _ _ Hprim) as ->.
-        rewrite app_nil_r in Hupd. subst T1.
-        apply IH. rewrite length_insert. exact Hlen0. }
-    specialize (Hlen [e] (e' :: T) σ σ' J t Hsteps eq_refl).
+    pose proof (nofork_pool_steps_length _ _ _ _ _ _ _ Hno_fork Hsteps) as Hlen.
     simpl in Hlen. destruct T; [reflexivity | simpl in Hlen; lia].
   Qed.
 
@@ -2106,8 +2192,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t e_s : expr) (σ_t σ_s : state) (T_s : list expr)
       e_t' σ_t' efs ev :
-    (∀ e0 σ0 e1 σ1 efs0 eo,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2171,8 +2256,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t : expr) (σ_t σ_s : state) (T_s : list expr)
       e_t' σ_t' efs ev :
-    (∀ e0 σ0 e1 σ1 efs0 eo,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2220,8 +2304,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t : expr) (σ_t σ_s : state) (T_s : list expr)
       i T_t' σ_t' eo :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2259,8 +2342,9 @@ Section specs.
         p_t p_s loc_free runtime_guarded_external_rel
         [e_t] σ_t T_s σ_s i T_t' σ_t' eo
         Hsim Hsafe Hstep Hguard Hdomain Hreturns).
-    intros e0 σ0 e1 σ1 efs ev Hprim.
-    eapply Hnofork; exact Hprim.
+    intros j e0 e1 σ1 efs ev Hl Hprim.
+    eapply (reachable_nofork_now _ _ _ j); [|exact Hl|exact Hprim].
+    eapply reachable_nofork_steps; [exact Hnofork | exact Hprefix].
   Qed.
 
   (** Observable external calls make genuine progress on the source.
@@ -2274,8 +2358,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t e_t' : expr) (σ_t σ_s σ_t' : state)
       (T_s : list expr) ev :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2329,8 +2412,7 @@ Section specs.
       (L : (exprO -d> exprO -d> iPropI Σ) -d> thread_id -d>
         exprO -d> exprO -d> iPropI Σ)
       (Φ : exprO -d> exprO -d> iPropI Σ) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2384,10 +2466,8 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t e_t' e_s : expr)
       (σ_t σ_s σ_t' : state) ev :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2444,10 +2524,8 @@ Section specs.
       (L : (exprO -d> exprO -d> iPropI Σ) -d>
         thread_id -d> exprO -d> exprO -d> iPropI Σ)
       (Φ : exprO -d> exprO -d> iPropI Σ) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2498,7 +2576,8 @@ Section specs.
     iApply (open_singleton_inner_guarded_step
       L Φ loc_free runtime_guarded_external_rel
       p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t eo
-      Hnofork_t Hnofork_s Hguard Hdomain Hreturns
+      (reachable_nofork_steps _ _ _ _ _ _ _ Hnofork_t Hprefix)
+      Hnofork_s Hguard Hdomain Hreturns
       Hprim Hsafe
       with "Hfun SI Hpost Hinner").
   Qed.
@@ -2520,6 +2599,7 @@ Section specs.
       ⌜π = 0⌝ -∗
       ⌜pool_steps p_t [e_init] σ_init J [e_t] σ_t tr⌝ -∗
       ⌜pool_safe p_s [e_s] σ_s⌝ -∗
+      ⌜reachable_nofork p_s [e_s] σ_s⌝ -∗
       ⌜fair_div p_t [e_t] σ_t⌝ -∗
       prog_rel_guarded loc_free p_t p_s -∗
       state_interp p_t σ_t p_s σ_s [e_s] -∗
@@ -2556,7 +2636,7 @@ Section specs.
   Proof.
     rewrite /reval_runtime_singleton_progress.
     iIntros (J tr σ_t σ_s)
-      "%Hindex %Hreach %Hsafe %Hdiv Hprog SI Hpost".
+      "%Hindex %Hreach %Hsafe %_ %Hdiv Hprog SI Hpost".
     exfalso.
     exact (singleton_value_not_fair_div p_t v_t σ_t Hdiv).
   Qed.
@@ -2576,10 +2656,8 @@ Section specs.
       (L : (exprO -d> exprO -d> iPropI Σ) -d>
         thread_id -d> exprO -d> exprO -d> iPropI Σ)
       (Φ : exprO -d> exprO -d> iPropI Σ) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2619,7 +2697,7 @@ Section specs.
         p_t e_t σ_t 0 σ_t' [e_t'] eo)).
       exists e_t', [].
       split.
-      - rewrite -(Hnofork_t _ _ _ _ _ _ Hprim).
+      - rewrite -(reval_prefix_nofork _ _ _ _ _ _ _ _ _ _ _ Hnofork_t Hprefix Hprim).
         exact Hprim.
       - split; done. }
     assert (Hprefix' :
@@ -2642,7 +2720,7 @@ Section specs.
       iDestruct "Hstutter" as "(%Heo & SI & HL)".
       iFrame. iPureIntro.
       split; first exact Heo.
-      eapply Hnofork_t; exact Hprim.
+      exact (reval_prefix_nofork _ _ _ _ _ _ _ _ _ _ _ Hnofork_t Hprefix Hprim).
     - iModIntro. iSplit; first done.
       iRight.
       iDestruct "Hprogress" as
@@ -2669,10 +2747,7 @@ Section specs.
       This proof does not postulate a numerical stuttering rank. *)
   Lemma reval_runtime_singleton_progress_body
       uid p_t p_s e_init σ_init :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2690,14 +2765,15 @@ Section specs.
       reval_runtime_singleton_progress
         uid p_t p_s e_init σ_init Φ π e_t e_s.
   Proof.
-    intros Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit Hdomain.
+    intros Hnofork_t Hreturns Hadd Hwf Hinit Hdomain.
     iModIntro. iIntros (Φ π e_t e_s) "Hinner".
     rewrite /reval_runtime_singleton_progress.
     iIntros (J tr σ_t σ_s)
-      "%Hindex %Hprefix %Hsafe %Hfair #Hprog SI #Hpost".
+      "%Hindex %Hprefix %Hsafe %Hnofork_s %Hfair #Hprog SI #Hpost".
     subst π.
     destruct (nofork_fair_div_singleton_step p_t e_t σ_t
-      Hnofork_t Hfair) as (e_t' & σ_t' & eo & Hprim & Hfair_next).
+      (reachable_nofork_steps _ _ _ _ _ _ _ Hnofork_t Hprefix) Hfair)
+      as (e_t' & σ_t' & eo & Hprim & Hfair_next).
     assert (Htarget_one :
       pool_steps p_t [e_t] σ_t [0] [e_t'] σ_t'
         (match eo with None => [] | Some ev => [ev] end)).
@@ -2722,12 +2798,13 @@ Section specs.
       iDestruct "Hrec" as "[Hind _]".
       iMod ("Hind" $! (J ++ [0])
         (tr ++ match eo with None => [] | Some ev => [ev] end)
-        σ_t' σ_s with "[%] [%] [%] [%] Hprog SI Hpost")
+        σ_t' σ_s with "[%] [%] [%] [%] [%] Hprog SI Hpost")
         as (e_t'' σ_t'' e_s'' σ_s'' J'' tr_t'' I tr_s)
         "(%Hresult & Hprog_tail & SI & Hsim)".
       { done. }
       { exact Hprefix_next. }
       { exact Hsafe. }
+      { exact Hnofork_s. }
       { exact Hfair_next. }
       destruct Hresult as
         (Htarget_tail & Htarget_nonempty & Hsrc & Hsrc_nonempty &
@@ -2760,10 +2837,7 @@ Section specs.
       theorem no longer has a stuttering-rank or progress-case premise. *)
   Lemma reval_runtime_singleton_progress_from_sim
       uid p_t p_s e_init σ_init :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2776,7 +2850,7 @@ Section specs.
       reval_runtime_singleton_progress
         uid p_t p_s e_init σ_init Φ π e_t e_s.
   Proof.
-    intros Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit Hdomain.
+    intros Hnofork_t Hreturns Hadd Hwf Hinit Hdomain.
     iApply (sim_expr_strong_stutter_ind
       (reval_runtime_singleton_progress
         uid p_t p_s e_init σ_init)
@@ -2784,7 +2858,7 @@ Section specs.
         uid p_t p_s e_init σ_init)).
     iApply (reval_runtime_singleton_progress_body
       uid p_t p_s e_init σ_init
-      Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit Hdomain).
+      Hnofork_t Hreturns Hadd Hwf Hinit Hdomain).
   Qed.
 
   (** Reify the rank-free logical progress theorem at the operational
@@ -2797,10 +2871,8 @@ Section specs.
       uid p_t p_s e_init σ_init
       (J : list uobj_id) (tr : trace)
       (e_t e_s : expr) (σ_t σ_s : state) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2847,16 +2919,17 @@ Section specs.
       iDestruct "Hsims" as "[Hsim _]".
       iPoseProof (reval_runtime_singleton_progress_from_sim
         uid p_t p_s e_init σ_init
-        Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit Hdomain
+        Hnofork_t Hreturns Hadd Hwf Hinit Hdomain
         $! (lift_post (ext_rel 0)) 0 e_t e_s
         with "Hsim") as "Hprogress".
       iMod ("Hprogress" $! J tr σ_t σ_s
-        with "[%] [%] [%] [%] Hprog SI []")
+        with "[%] [%] [%] [%] [%] Hprog SI []")
         as (e_t' σ_t' e_s' σ_s' J' tr_t I tr_s)
         "(%Hsteps & Hprog_next & SI & Hsim)".
       { done. }
       { exact Hprefix. }
       { exact Hsafe. }
+      { exact Hnofork_s. }
       { exact Hfair. }
       { iModIntro. iIntros (u_t u_s) "$". }
       iModIntro.
@@ -2896,10 +2969,8 @@ Section specs.
       uid p_t p_s e_init σ_init
       (J : list uobj_id) (tr : trace)
       (e_t e_s : expr) (σ_t σ_s : state) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2917,9 +2988,9 @@ Section specs.
     intros Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit
       Hprefix Hdomain Hsafe Hfair Hsim.
     apply fair_div_coind_traditional.
-    revert J tr e_t σ_t e_s σ_s Hprefix Hsafe Hfair Hsim.
+    revert J tr e_t σ_t e_s σ_s Hnofork_s Hprefix Hsafe Hfair Hsim.
     cofix IH.
-    intros J tr e_t σ_t e_s σ_s Hprefix Hsafe Hfair Hsim.
+    intros J tr e_t σ_t e_s σ_s Hnofork_s Hprefix Hsafe Hfair Hsim.
     destruct (reachable_guarded_eventual_source_progress_abi
       uid p_t p_s e_init σ_init J tr e_t e_s σ_t σ_s
       Hnofork_t Hnofork_s Hreturns Hadd Hwf Hinit
@@ -2931,6 +3002,7 @@ Section specs.
     - exists tr_s; exact Hsource.
     - eapply singleton_nonempty_steps_cover; eauto.
     - eapply IH.
+      + eapply reachable_nofork_steps; eauto.
       + eapply pool_steps_trans; eauto.
       + exact Hsafe_next.
       + exact Hfair_next.
@@ -2945,10 +3017,8 @@ Section specs.
   Lemma reval_guarded_main_fair_divergence_abi
       uid p_t p_s (fn_s : func) σ_t σ_s :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [language.of_call "main" #()] σ_t →
+    reachable_nofork p_s [language.of_call "main" #()] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -2988,10 +3058,8 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t e_t' e_s : expr)
       (σ_t σ_s σ_t' : state) eo :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
+    reachable_nofork p_s [e_s] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3093,8 +3161,7 @@ Section specs.
   Lemma reval_reachable_call_guard
       uid p e_init σ_init (J : list uobj_id) (tr : trace)
       e_t σ_t :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3109,7 +3176,8 @@ Section specs.
       Hcur Hlook Hcall Hnone.
     destruct T_cur as [|e Ttail]; first by destruct i.
     pose proof (no_fork_singleton_pool_tail
-      p e_t e σ_t σ_cur I_cur Ttail tr_cur Hnofork Hcur)
+      p e_t e σ_t σ_cur I_cur Ttail tr_cur
+      (reachable_nofork_steps _ _ _ _ _ _ _ Hnofork Hprefix) Hcur)
       as ->.
     destruct i as [|i]; [|by simpl in Hlook].
     simpl in Hlook. injection Hlook as ->.
@@ -3132,8 +3200,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t : expr) (σ_t σ_s : state) (T_s : list expr)
       I T_t' σ_t' tr_t :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3161,8 +3228,7 @@ Section specs.
       (sat:=isat) p_t p_s loc_free runtime_guarded_external_rel
       [e_t] σ_t T_s σ_s I T_t' σ_t' tr_t
       Hsim Hsafe Hsteps Hguard Hdomain Hreturns).
-    intros e0 σ0 e1 σ1 efs ev Hprim.
-    eapply Hnofork; exact Hprim.
+    eapply reachable_nofork_steps; [exact Hnofork | exact Hprefix].
   Qed.
 
   (** Target safety from the same initial REVAL boundary invariant.
@@ -3172,8 +3238,7 @@ Section specs.
       uid p_t p_s e_init σ_init
       (J : list uobj_id) (tr : trace)
       (e_t : expr) (σ_t σ_s : state) (T_s : list expr) :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3195,8 +3260,7 @@ Section specs.
     - eapply reval_reachable_call_guard; eauto.
     - exact Hdomain.
     - exact Hreturns.
-    - intros e0 σ0 e1 σ1 efs ev Hprim.
-      eapply Hnofork; exact Hprim.
+    - eapply reachable_nofork_steps; [exact Hnofork | exact Hprefix].
   Qed.
 
   (** Target-first convergence after an arbitrary finite REVAL execution.
@@ -3209,8 +3273,7 @@ Section specs.
       (J : list uobj_id) (tr : trace)
       (e_t : expr) (σ_t σ_s : state) (T_s : list expr)
       I (v_t : val) σ_t' tr_t :
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [e_init] σ_init →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3265,8 +3328,7 @@ Section specs.
       uid p_t p_s (fn_s : func) σ_t σ_s
       I (v_t : val) σ_t' tr_t :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [language.of_call "main" #()] σ_t →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3332,10 +3394,8 @@ Section specs.
           T_t' σt' T_s' σs' →
         rank T_t' σt' T_s' σs' < rank T_t σt T_s σs) :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    reachable_nofork p_t [language.of_call "main" #()] σ_t →
+    reachable_nofork p_s [language.of_call "main" #()] σ_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3362,7 +3422,7 @@ Section specs.
       (Pool_steps_refl _ _ _)) as Hguard.
     eapply (open_msim_guarded_ranked_fair_divergence
       (sat:=isat) p_t p_s loc_free runtime_guarded_external_rel
-      Hdomain Hreturns Hnofork_t Hnofork_s rank Hrank
+      Hdomain Hreturns rank Hrank
       [language.of_call "main" #()] σ_t
       [language.of_call "main" #()] σ_s);
       eauto.
@@ -3378,10 +3438,7 @@ Section specs.
   Lemma reval_guarded_main_prog_ref
       uid p_t p_s (fn_s : func) :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-       prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    prog_no_alloc p_s →
     (∀ f arg ret, loc_free arg →
        after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -3398,8 +3455,13 @@ Section specs.
           progs_are p_t p_s ∗ ext_rel 0 #() #()))
       "main" #() obs_val p_t p_s.
   Proof.
-    intros Hmain Hnofork_t Hnofork_s Hreturns Hadd
+    intros Hmain Hno_alloc_s Hreturns Hadd
       Hwf Hdomain σ_t σ_s [Hstate Hresources] Hsafe.
+    (* Fork freedom of both reachable executions, from syntax. *)
+    assert (Hnofork_t : reachable_nofork p_t [language.of_call "main" #()] σ_t).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
+    assert (Hnofork_s : reachable_nofork p_s [language.of_call "main" #()] σ_s).
+    { apply no_alloc_singleton_reachable_nofork; [exact Hno_alloc_s | done]. }
     pose proof (reval_guarded_initial_open_msim
       p_t p_s fn_s σ_t σ_s Hmain Hresources) as Hsim.
     assert (Hsafe_t :
@@ -3439,8 +3501,7 @@ Section specs.
       uid p e_init σ_init e_t σ_t T
       (K_thread K_call : ectx) fname argv
       (J : list uobj_id) (t : trace) :
-    (forall e0 σ0 e1 σ1 efs eo,
-      prim_step p e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -3466,8 +3527,7 @@ Section specs.
       uid p e_init σ_init e_t σ_t
       (K_thread K_call : ectx) fname argv v_s vret_t
       (J : list uobj_id) (t : trace) :
-    (forall e0 σ0 e1 σ1 efs eo,
-      prim_step p e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -3506,8 +3566,7 @@ Section specs.
       (K_thread K_call K_s : ectx) fname argv v_s vret_t
       (J : list uobj_id) (t : trace)
       (σ_s : state) (T_s : list expr) (π : thread_id) :
-    (forall e0 σ0 e1 σ1 efs eo,
-       prim_step p_t e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p_t [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -3559,8 +3618,7 @@ Section specs.
       (K_thread K_call K_s : ectx) fname argv v_s vret_t
       (J : list uobj_id) (t : trace)
       (σ_s : state) (T_s : list expr) :
-    (forall e0 σ0 e1 σ1 efs eo,
-       prim_step p_t e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p_t [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -3630,8 +3688,7 @@ Section specs.
       (J : list uobj_id) (t : trace)
       (e_s_init : expr) (σ_s_init σ_s : state)
       (J_s : list nat) (t_s : trace) (T_s : list expr) :
-    (forall e0 σ0 e1 σ1 efs eo,
-       prim_step p_t e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p_t [e_init] σ_init ->
     (forall f arg ret,
        loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -3690,8 +3747,7 @@ Section specs.
       e_t σ_t T (K_thread K_call K_s : ectx)
       (σ_s : state) (T_s : list expr)
       fname argv v_s vret_t :
-    (forall e0 σ0 e1 σ1 efs eo,
-      prim_step p_t e0 σ0 e1 σ1 efs eo -> efs = []) ->
+    reachable_nofork p_t [e_init] σ_init ->
     (forall f arg ret,
       loc_free arg -> after_external ret f arg -> loc_free ret) ->
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) ->
@@ -4605,8 +4661,6 @@ Section specs.
               ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
               ⌜obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
     (∀ f arg ret, loc_free arg →
       after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -4632,8 +4686,10 @@ Section specs.
             σ_t'.(heap) !! (global_loc n) = Some (ls, v_t0) →
             obs_val v_t0 v_s0).
   Proof.
-    intros Hmain Hnofork Hreturns Hadd Hwf Hdomain
+    intros Hmain Hreturns Hadd Hwf Hdomain
       σ_t σ_s Hinit Hstate Hsafe.
+    assert (Hnofork : reachable_nofork p_t [language.of_call "main" #()] σ_t).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
     eapply (sat_forall _ σ_t) in Hsat.
     eapply (sat_forall _ σ_s) in Hsat.
     eapply sat_wand in Hsat; [|by iPureIntro].
@@ -4683,9 +4739,7 @@ Section specs.
         p_t p_s loc_free abi
         [language.of_call "main" #()] σ_t
         [language.of_call "main" #()] σ_s
-        Hopen Hsafe Hguard Hdomain Hreturns).
-      intros e0 σ0 e1 σ1 efs ev Hprim.
-      eapply Hnofork; exact Hprim. }
+        Hopen Hsafe Hguard Hdomain Hreturns Hnofork). }
     split; first exact Htarget_safe.
     intros I v_t σ_t' tr_t Hsteps.
     destruct (open_msim_guarded_steps
@@ -4694,10 +4748,8 @@ Section specs.
       [language.of_call "main" #()] σ_t
       [language.of_call "main" #()] σ_s
       I [of_val v_t] σ_t' tr_t
-      Hopen Hsafe Hsteps Hguard Hdomain Hreturns)
+      Hopen Hsafe Hsteps Hguard Hdomain Hreturns Hnofork)
       as (T_s1 & σ_s1 & J1 & tr_s1 & Hsrc1 & Htr & Hsim1).
-    { intros e0 σ0 e1 σ1 efs ev Hprim.
-      eapply Hnofork; exact Hprim. }
     assert (Hsafe1 : pool_safe p_s T_s1 σ_s1).
     { eapply pool_steps_safe; eauto. }
     destruct (open_msim_guarded_return
@@ -4758,12 +4810,7 @@ Section specs.
       after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
       In (l +ₗ k) (heap_by_uid uid)) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step (<["main":=(x,e_t)]> p) e0 σ0 e1 σ1 efs0 eo0 →
-      efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step (<["main":=(x,e_s)]> p) e0 σ0 e1 σ1 efs0 eo0 →
-      efs0 = []) →
+    prog_no_alloc (<["main":=(x,e_s)]> p) →
     program_well_formed heap_by_uid uid
       (<["main":=(x,e_t)]> p) e_t →
     @prog_ref simp_lang
@@ -4784,12 +4831,11 @@ Section specs.
       (<["main":=(x,e_t)]> p)
       (<["main":=(x,e_s)]> p).
   Proof using All.
-    intros Hreturns Hadd Hnofork_t Hnofork_s Hwf.
+    intros Hreturns Hadd Hnofork_s Hwf.
     eapply (reval_guarded_main_prog_ref uid
       (<["main":=(x,e_t)]> p)
       (<["main":=(x,e_s)]> p) (Datatypes.pair x e_s)).
     - by rewrite lookup_insert.
-    - exact Hnofork_t.
     - exact Hnofork_s.
     - exact Hreturns.
     - exact Hadd.
@@ -4818,9 +4864,6 @@ Section specs.
       after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
       In (l +ₗ k) (heap_by_uid uid)) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step (<["main":=(x,e_t)]> p) e0 σ0 e1 σ1 efs0 eo0 →
-      efs0 = []) →
     program_well_formed heap_by_uid uid
       (<["main":=(x,e_t)]> p) e_t →
     ∀ σ_t σ_s, init_state σ_t σ_s →
@@ -4845,7 +4888,7 @@ Section specs.
             σ_t'.(heap) !! (global_loc n) = Some (ls, v_t0) →
             obs_val v_t0 v_s0).
   Proof using All.
-    intros Hpwf Hfree Hrel Hreturns Hadd Hnofork Hwf
+    intros Hpwf Hfree Hrel Hreturns Hadd Hwf
       σ_t σ_s Hinit Hstate Hsafe.
     pose proof (build_sat_input_for_conv_guarded
       e_s e_t x p Hpwf Hfree Hrel Hreturns) as Hsat.
@@ -4853,7 +4896,6 @@ Section specs.
       uid (<["main":=(x,e_t)]> p) (<["main":=(x,e_s)]> p)
       (Datatypes.pair x e_s) Hsat).
     - rewrite lookup_insert. reflexivity.
-    - exact Hnofork.
     - exact Hreturns.
     - exact Hadd.
     - eapply program_well_formed_main_entry.
@@ -4904,12 +4946,9 @@ Section specs.
       (* Boundary respecting part 5: 
          tracked region is closed under pointer arithmetic *)
       -> (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid))
-      (* The assumption is concistent with our case study 
-         no forks: all prim_steps produce empty fork list *)
-      -> (forall e0 σ0 e1 σ1 efs eo,
-            prim_step (<["main":=(x, e_s)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
-      -> (forall e0 σ0 e1 σ1 efs eo,
-            prim_step (<["main":=(x, e_t)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
+      (* No forks: this is NOT a separate premise.  [Fork] is excluded
+         syntactically by [program_well_formed] (via [expr_no_alloc]),
+         which yields fork freedom of every reachable thread. *)
       (* CASM functions are handled as internal functions
          So for external functions, is_casm is always false. *)
       -> (forall fname is_casm specs,
@@ -4921,8 +4960,17 @@ Section specs.
   Proof using All.
     intros e_s e_t HLog_rel_ts p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
            Hclosed_et Hclosed_es Hmain_fresh HInit_state HQt Hps_init
-           Hpwf_t Hpwf_s Haxef Hadd Hno_fork Hno_fork_t Hno_casm
+           Hpwf_t Hpwf_s Haxef Hadd Hno_casm
            HResp_s.
+
+    (* Fork freedom of the reachable executions of both programs follows
+       from syntactic well-formedness. *)
+    assert (Hno_fork : reachable_nofork (<["main":=(x, e_s)]> p)
+              [language.of_call "main" #()] σ_s).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
+    assert (Hno_fork_t : reachable_nofork (<["main":=(x, e_t)]> p)
+              [language.of_call "main" #()] σ_t).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
 
     (* free_vars subset follows from closedness *)
     assert (HE_free_x : free_vars e_t ∪ free_vars e_s ⊆ {[x]}).
@@ -4932,7 +4980,7 @@ Section specs.
     set (p_s := (<["main":=(x, e_s)]> p)).
     pose proof (reval_guarded_ctx_convergence_main
       e_s e_t x p uid HP_wf HE_free_x HLog_rel_ts
-      Haxef Hadd Hno_fork_t Hpwf_t
+      Haxef Hadd Hpwf_t
       σ_t σ_s HInit_state Hps_init HP_safe_s)
       as [Hsafe_t Hconv].
 
@@ -4954,20 +5002,7 @@ Section specs.
     { intros v_s T_s σ_s_final J_s t_s Hreach_s.
       (* With no forks, the pool stays singleton. Prove T_s = []. *)
       assert (HT_s_nil : T_s = []).
-      { assert (Hlen : length (language.of_val v_s :: T_s) = 1).
-        { clear -Hreach_s Hno_fork.
-          assert (Hgen : forall T0 Tf σ0 σf J t,
-            pool_steps p_s T0 σ0 J Tf σf t →
-            length T0 = 1 → length Tf = 1).
-          { intros T0 Tf σ0 σf J t Hps.
-            induction Hps as [T σ0' | T T1 T2 σ0' σ1 σ2 i I eo t0 Hstep Hrest IH];
-              intros Hlen0.
-            - exact Hlen0.
-            - apply pool_step_iff in Hstep as (ex & ex' & efs & Hprim & Hlook & Hupd).
-              specialize (Hno_fork _ _ _ _ _ _ Hprim) as ->.
-              rewrite app_nil_r in Hupd. subst T1.
-              eapply IH. rewrite length_insert. exact Hlen0. }
-          eapply Hgen; [exact Hreach_s | reflexivity]. }
+      { pose proof (nofork_pool_steps_length _ _ _ _ _ _ _ Hno_fork Hreach_s) as Hlen.
         simpl in Hlen. destruct T_s; [reflexivity | simpl in Hlen; lia]. }
       subst T_s.
       (* Get rtc hl_prim_step from (of_call "main" #(), σ_s) to (of_val v_s, σ_s_final) *)
@@ -5033,7 +5068,9 @@ Section specs.
         inversion Hstep as [? ? ? ? ? ? ? Hprim]; subst.
         rewrite (globals_preserved_by_prim_step _ _ _ _ _ _ _ Hprim). exact Hglob.
       + inversion Hstep as [? ? ? ? ? ? ? Hprim]; subst.
-        specialize (Hno_fork_t _ _ _ _ _ _ Hprim) as Hefs. subst.
+        pose proof (reachable_nofork_now _ (e :: T) m 0 _ _ _ _ _
+          (reachable_nofork_steps _ _ _ _ _ _ _ Hno_fork_t Hreach) eq_refl Hprim)
+          as Hefs. subst.
         exists T, (I0 ++ [0]), (t0 ++ match eo with Some ev => [ev] | None => [] end).
         eapply pool_steps_trans; [exact Hreach|].
         eapply (Pool_steps_step _ _ _ _ _ _ _ 0 _ eo []).
@@ -5191,10 +5228,6 @@ Section specs.
       -> (forall fname argv vret,
             loc_free argv -> after_external vret fname argv -> loc_free vret)
       -> (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid))
-      -> (forall e0 σ0 e1 σ1 efs eo,
-            prim_step (<["main":=(x, e_s)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
-      -> (forall e0 σ0 e1 σ1 efs eo,
-            prim_step (<["main":=(x, e_t)]> p) e0 σ0 e1 σ1 efs eo -> efs = [])
       -> (forall fname is_casm specs,
             ext_funcs fname = Some (is_casm, specs) -> is_casm = false)
       -> respecting_the_specs_prefix (<["main":=(x, e_s)]> p) uid e_s σ_s Q_s
@@ -5202,7 +5235,7 @@ Section specs.
   Proof using All.
     intros e_s e_t HLog_rel_ts p uid σ_s σ_t x Q_s Q_t HP_wf HP_safe_s
            Hclosed_et Hclosed_es Hmain HInit_state HQt Hps_init
-           Hpwf_t Hpwf_s Haxef Hadd Hno_fork Hno_fork_t Hno_casm HResp_s.
+           Hpwf_t Hpwf_s Haxef Hadd Hno_casm HResp_s.
     eapply respecting_implies_prefix_ps with (p := <["main":=(x, e_t)]> p);
       [exact Haxef | exact Hadd | apply Hpwf_t | exact Hno_casm
        | apply Hpwf_t | exact Hps_init |].
@@ -5210,7 +5243,7 @@ Section specs.
       [exact HLog_rel_ts | exact HP_wf | exact HP_safe_s | exact Hclosed_et
        | exact Hclosed_es | exact Hmain | exact HInit_state | exact HQt
        | exact Hps_init | exact Hpwf_t | exact Hpwf_s | exact Haxef | exact Hadd
-       | exact Hno_fork | exact Hno_fork_t | exact Hno_casm |].
+       | exact Hno_casm |].
     apply respecting_the_specs_prefix_implies_respecting. exact HResp_s.
   Qed.
 
@@ -5249,10 +5282,7 @@ Section fresh_guarded_fairness.
                 ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
                 ⌜obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    prog_no_alloc p_s →
     (∀ f arg ret, loc_free arg →
       after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -5266,8 +5296,12 @@ Section fresh_guarded_fairness.
       fair_div p_t [language.of_call "main" #()] σ_t →
       fair_div p_s [language.of_call "main" #()] σ_s.
   Proof.
-    intros Hmain Hnofork_t Hnofork_s Hreturns Hadd Hwf
+    intros Hmain Hno_alloc_s Hreturns Hadd Hwf
       Hdomain σ_t σ_s Hinit Hstate Hsafe Hfair.
+    assert (Hnf_t : reachable_nofork p_t [language.of_call "main" #()] σ_t).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
+    assert (Hnf_s : reachable_nofork p_s [language.of_call "main" #()] σ_s).
+    { apply no_alloc_singleton_reachable_nofork; [exact Hno_alloc_s | done]. }
     eapply (sat_forall _ σ_t) in Hsat.
     eapply (sat_forall _ σ_s) in Hsat.
     eapply sat_wand in Hsat; [|by iPureIntro].
@@ -5331,10 +5365,7 @@ Section fresh_guarded_fairness.
                 ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
                 ⌜obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+    prog_no_alloc p_s →
     (∀ f arg ret, loc_free arg →
       after_external ret f arg → loc_free ret) →
     (∀ l k, In l (heap_by_uid uid) →
@@ -5348,11 +5379,15 @@ Section fresh_guarded_fairness.
         program_state heap_by_uid uid σ_t)
       "main" #() obs_val p_t p_s.
   Proof.
-    intros Hmain Hnofork_t Hnofork_s Hreturns Hadd Hwf
+    intros Hmain Hno_alloc_s Hreturns Hadd Hwf
       Hdomain σ_t σ_s [Hinit Hstate] Hsafe.
+    assert (Hnf_t : reachable_nofork p_t [language.of_call "main" #()] σ_t).
+    { apply no_alloc_singleton_reachable_nofork; [by eapply wf_prog_no_alloc | done]. }
+    assert (Hnf_s : reachable_nofork p_s [language.of_call "main" #()] σ_s).
+    { apply no_alloc_singleton_reachable_nofork; [exact Hno_alloc_s | done]. }
     destruct (slsls_conv_simulang_guarded_target_first
       heap_by_uid uid p_t p_s fn_s Hsat
-      Hmain Hnofork_t Hreturns Hadd Hwf Hdomain
+      Hmain Hreturns Hadd Hwf Hdomain
       σ_t σ_s Hinit Hstate Hsafe) as
       [Hsafe_t Hconverge].
     split.
@@ -5365,7 +5400,7 @@ Section fresh_guarded_fairness.
         pose proof (nofork_pool_steps_length
           p_t [language.of_call "main" #()] σ_t I
           (of_val v_t :: T_t) σ_t' tr_t
-          Hnofork_t Hsteps) as Hlen.
+          Hnf_t Hsteps) as Hlen.
         destruct T_t as [|e_t' Ttail]; simpl in Hlen;
           last lia.
         destruct (Hconverge I v_t σ_t' tr_t Hsteps)
@@ -5392,12 +5427,7 @@ Section fresh_guarded_fairness.
     (∀ `{!simpleGS Σ}, ⊢ log_rel e_t e_s) →
     (∀ f arg ret, loc_free arg →
       after_external ret f arg → loc_free ret) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step (<["main":=(x,e_t)]> p) e0 σ0 e1 σ1 efs0 eo0 →
-      efs0 = []) →
-    (∀ e0 σ0 e1 σ1 efs0 eo0,
-      prim_step (<["main":=(x,e_s)]> p) e0 σ0 e1 σ1 efs0 eo0 →
-      efs0 = []) →
+    prog_no_alloc (<["main":=(x,e_s)]> p) →
     (∀ l k, In l (heap_by_uid uid) →
       In (l +ₗ k) (heap_by_uid uid)) →
     program_well_formed heap_by_uid heap_by_uid uid
@@ -5411,7 +5441,7 @@ Section fresh_guarded_fairness.
       (<["main":=(x,e_t)]> p)
       (<["main":=(x,e_s)]> p).
   Proof.
-    intros Hpwf Hfree Hlog Hreturns Hnofork_t Hnofork_s
+    intros Hpwf Hfree Hlog Hreturns Hnofork_s
       Hadd Hwf.
     pose proof (build_sat_input_for_conv_guarded
       heap_by_uid ext_funcs mapping heap_s heap_t
@@ -5422,7 +5452,6 @@ Section fresh_guarded_fairness.
       (<["main":=(x,e_s)]> p) (Datatypes.pair x e_s)
       Hsat).
     - by rewrite lookup_insert.
-    - exact Hnofork_t.
     - exact Hnofork_s.
     - exact Hreturns.
     - exact Hadd.

@@ -146,11 +146,56 @@ Qed.
 
 
 
-(** Fork-free programs preserve the thread-pool length along every finite
-    execution, including executions with external events. *)
-Lemma nofork_pool_steps_length p T σ I T' σ' tr :
+(** Fork freedom along the *reachable* executions of a thread pool.
+
+    Note: a global premise of the form
+      [∀ e σ e' σ' efs eo, prim_step p e σ e' σ' efs eo → efs = []]
+    is unsatisfiable for any language with a primitive [Fork] step,
+    because it quantifies over *all* expressions, including [Fork e].
+    Fork freedom must therefore be stated for the threads actually
+    reachable from the initial pool, which is what this predicate does. *)
+Definition reachable_nofork p (T : tpool Λ) (σ : state Λ) : Prop :=
+  ∀ I T' σ' tr i e e' σ'' efs eo,
+    pool_steps p T σ I T' σ' tr →
+    T' !! i = Some e →
+    prim_step p e σ' e' σ'' efs eo → efs = [].
+
+Lemma reachable_nofork_now p T σ i e e' σ' efs eo :
+  reachable_nofork p T σ →
+  T !! i = Some e →
+  prim_step p e σ e' σ' efs eo → efs = [].
+Proof. intros H. eapply (H [] T σ []). constructor. Qed.
+
+Lemma reachable_nofork_steps p T σ I T' σ' tr :
+  reachable_nofork p T σ →
+  pool_steps p T σ I T' σ' tr →
+  reachable_nofork p T' σ'.
+Proof.
+  intros H Hs J T'' σ'' tr' i e e' σ3 efs eo Hs' Hl Hp.
+  eapply H; [eapply pool_steps_trans; [exact Hs | exact Hs'] | exact Hl | exact Hp].
+Qed.
+
+Lemma reachable_nofork_step p T σ i T' σ' eo :
+  reachable_nofork p T σ →
+  pool_step p T σ i T' σ' eo →
+  reachable_nofork p T' σ'.
+Proof.
+  intros H Hs. eapply reachable_nofork_steps; first exact H.
+  eapply Pool_steps_step; [exact Hs | constructor].
+Qed.
+
+(** The old global premise still implies the reachable one (it is just
+    never satisfiable for SimuLang). *)
+Lemma reachable_nofork_global p T σ :
   (∀ e0 σ0 e1 σ1 efs eo,
     prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  reachable_nofork p T σ.
+Proof. intros H ?????????? _ _ Hp. exact (H _ _ _ _ _ _ Hp). Qed.
+
+(** Fork-free executions preserve the thread-pool length along every
+    finite execution, including executions with external events. *)
+Lemma nofork_pool_steps_length p T σ I T' σ' tr :
+  reachable_nofork p T σ →
   pool_steps p T σ I T' σ' tr →
   length T' = length T.
 Proof.
@@ -158,11 +203,12 @@ Proof.
   induction Hsteps as
     [T0 σ0 | T0 T1 T2 σ0 σ1 σ2 i J eo t Hstep Hsteps IH];
     first done.
+  pose proof (reachable_nofork_step _ _ _ _ _ _ _ Hnofork Hstep) as Hnf1.
   apply pool_step_iff in Hstep as
-    (e0 & e1 & efs & Hprim & _ & ->).
-  rewrite (Hnofork _ _ _ _ _ _ Hprim) app_nil_r
-          length_insert in IH.
-  exact IH.
+    (e0 & e1 & efs & Hprim & Hlook & ->).
+  pose proof (reachable_nofork_now _ _ _ _ _ _ _ _ _ Hnofork Hlook Hprim) as ->.
+  rewrite app_nil_r in Hnf1 IH Hsteps |- *.
+  rewrite (IH Hnf1) length_insert. done.
 Qed.
 
 (** A matched segment with no scheduled source thread is exactly a
@@ -181,8 +227,7 @@ Qed.
     fairness condition follows with no determinism assumptions. *)
 Lemma nofork_singleton_div_exec_fair p e σ
     (f : div_exec p [e] σ) :
-  (∀ e0 σ0 e1 σ1 efs eo,
-    prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  reachable_nofork p [e] σ →
   fair f.
 Proof.
   intros Hnofork i [k Henabled] m.
@@ -214,8 +259,7 @@ Qed.
     stuttering induction: its recursive call receives a genuine
     diverging target suffix, not merely an isolated reduction. *)
 Lemma nofork_fair_div_singleton_step p e σ :
-  (∀ e0 σ0 e1 σ1 efs eo,
-    prim_step p e0 σ0 e1 σ1 efs eo → efs = []) →
+  reachable_nofork p [e] σ →
   fair_div p [e] σ →
   ∃ e' σ' eo,
     prim_step p e σ e' σ' [] eo ∧
@@ -225,7 +269,8 @@ Proof.
   pose proof (div_exec_next_step p [e] σ f) as Hstep.
   apply pool_step_singleton in Hstep as
     (e' & efs & Hprim & Hpool & Hid).
-  assert (Hefs : efs = []) by (eapply Hnofork; exact Hprim).
+  assert (Hefs : efs = []).
+  { eapply (reachable_nofork_now p [e] σ 0); [exact Hnofork | done | exact Hprim]. }
   subst efs.
   simpl in Hpool.
   exists e', (div_exec_next f 0).(state), (f 0).(eo).
@@ -236,7 +281,9 @@ Proof.
     { rewrite <- Hpool.
       exact (div_exec_next f). }
     exists Htail.
-    eapply nofork_singleton_div_exec_fair; exact Hnofork.
+    eapply nofork_singleton_div_exec_fair.
+    eapply (reachable_nofork_step p [e] σ 0); first exact Hnofork.
+    apply pool_step_singleton. eexists _, []. split; [exact Hprim | done].
 Qed.
 
 (* Below, we rely on notions of fairness which assume safety.

@@ -1069,8 +1069,8 @@ Section open_meta_level_simulation.
     (∀ f, p_t !! f = None → p_s !! f = None) →
     (∀ f arg ret, arg_guard arg →
        after_external ret f arg → arg_guard ret) →
-    (∀ e σ e' σ' efs ev,
-       prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    (∀ j e e' σ' efs ev, T_t !! j = Some e →
+       prim_step p_t e σ_t e' σ' efs (Some ev) → efs = []) →
     ∃ T_s' σ_s' J tr,
       pool_steps p_s T_s σ_s J T_s' σ_s' tr ∧
       TraceRel (match eo with None => [] | Some ev => [ev] end) tr ∧
@@ -1081,7 +1081,7 @@ Section open_meta_level_simulation.
     destruct Hstep as (e_t & e_t' & efs & Hprim & Hlook & ->).
     destruct eo as [ev|].
     - assert (Hnil : efs = []) by
-        (eapply Hext_nofork; exact Hprim).
+        (eapply Hext_nofork; [exact Hlook | exact Hprim]).
       subst efs.
       destruct (open_msim_guarded_external_step
         arg_guard Habi T_t σ_t T_s σ_s i e_t e_t'
@@ -1133,8 +1133,7 @@ Section open_meta_level_simulation.
     (∀ f, p_t !! f = None → p_s !! f = None) →
     (∀ f arg ret, arg_guard arg →
       after_external ret f arg → arg_guard ret) →
-    (∀ e σ e' σ' efs ev,
-      prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    reachable_nofork p_t T_t σ_t →
     ∃ T_s' σ_s' J tr_s,
       pool_steps p_s T_s σ_s J T_s' σ_s' tr_s ∧
       TraceRel tr_t tr_s ∧
@@ -1144,7 +1143,7 @@ Section open_meta_level_simulation.
     induction Hsteps as
       [T_t σ_t | T_t T_t' T_t'' σ_t σ_t' σ_t'' i I eo tr
          Hstep Hsteps IH]
-      in T_s, σ_s, Hsim, Hsafe, Hguard |- *.
+      in T_s, σ_s, Hsim, Hsafe, Hguard, Hext_nofork |- *.
     - exists T_s, σ_s, [], [].
       repeat split; [constructor | apply trace_rel_reflexive | done].
     - assert (Hcall_guard :
@@ -1156,7 +1155,9 @@ Section open_meta_level_simulation.
           eauto using Pool_steps_refl. }
       destruct (open_msim_guarded_step
         arg_guard Habi T_t σ_t T_s σ_s i T_t' σ_t' eo
-        Hsim Hsafe Hstep Hcall_guard Hdomain Hreturns Hext_nofork)
+        Hsim Hsafe Hstep Hcall_guard Hdomain Hreturns
+        (λ j e e' σ' efs ev Hl Hp,
+          reachable_nofork_now _ _ _ _ _ _ _ _ _ Hext_nofork Hl Hp))
         as (T_s1 & σ_s1 & J1 & tr_s1 & Hsrc1 & Htr1 & Hsim1).
       assert (Hguard1 : reachable_call_guard arg_guard T_t' σ_t').
       { intros T_cur σ_cur I_cur tr_cur j e f K v Hpre Hlook Heq Hnone.
@@ -1165,7 +1166,8 @@ Section open_meta_level_simulation.
           j e f K v); eauto.
         by eapply Pool_steps_step. }
       destruct (IH T_s1 σ_s1 Hsim1
-        (pool_steps_safe _ _ _ _ _ _ _ Hsrc1 Hsafe) Hguard1)
+        (pool_steps_safe _ _ _ _ _ _ _ Hsrc1 Hsafe) Hguard1
+        (reachable_nofork_step _ _ _ _ _ _ _ Hext_nofork Hstep))
         as (T_s2 & σ_s2 & J2 & tr_s2 & Hsrc2 & Htr2 & Hsim2).
       exists T_s2, σ_s2, (J1 ++ J2), (tr_s1 ++ tr_s2).
       split; first by eapply pool_steps_trans; eauto.
@@ -1190,8 +1192,7 @@ Section open_meta_level_simulation.
     (∀ f, p_t !! f = None → p_s !! f = None) →
     (∀ f arg ret, arg_guard arg →
       after_external ret f arg → arg_guard ret) →
-    (∀ e σ e' σ' efs ev,
-      prim_step p_t e σ e' σ' efs (Some ev) → efs = []) →
+    reachable_nofork p_t T_t σ_t →
     pool_safe p_t T_t σ_t.
   Proof.
     intros Hsim Hsafe Hguard Hdomain Hreturns Hext_nofork.
@@ -1219,7 +1220,8 @@ Section open_meta_level_simulation.
     open_msim_guarded arg_guard T_t σ_t T_s σ_s ∧
     pool_safe p_s T_s σ_s ∧
     reachable_call_guard arg_guard T_t σ_t ∧
-    length T_t = 1 ∧ length T_s = 1.
+    length T_t = 1 ∧ length T_s = 1 ∧
+    reachable_nofork p_t T_t σ_t ∧ reachable_nofork p_s T_s σ_s.
 
   (** The rank is the only new ingredient missing from the existing
       finite-step guarded adequacy.  If a fair target chunk is matched
@@ -1233,10 +1235,6 @@ Section open_meta_level_simulation.
       (Hdomain : ∀ f, p_t !! f = None → p_s !! f = None)
       (Hreturns : ∀ f arg ret, arg_guard arg →
         after_external ret f arg → arg_guard ret)
-      (Hnofork_t : ∀ e σ e' σ' efs eo,
-        prim_step p_t e σ e' σ' efs eo → efs = [])
-      (Hnofork_s : ∀ e σ e' σ' efs eo,
-        prim_step p_s e σ e' σ' efs eo → efs = [])
       (rank : tpool Λ → state Λ → tpool Λ → state Λ → nat)
       (Hrank : ∀ T_t σ_t T_s σ_s I T_t' σ_t' tr_t
                 T_s' σ_s' tr_s,
@@ -1254,30 +1252,26 @@ Section open_meta_level_simulation.
   Proof.
     intros HR Hfair.
     assert (Hsafe_t : pool_safe p_t T_t σ_t).
-    { destruct HR as (Hsim & Hsafe & Hguard & _).
+    { destruct HR as (Hsim & Hsafe & Hguard & _ & _ & Hnf_t & _).
       eapply (open_msim_guarded_safety
         arg_guard Habi T_t σ_t T_s σ_s
-        Hsim Hsafe Hguard Hdomain Hreturns).
-      intros e σ e' σ' efs ev Hprim.
-      eapply Hnofork_t; exact Hprim. }
+        Hsim Hsafe Hguard Hdomain Hreturns Hnf_t). }
     apply fair_div_coind_traditional.
     eapply (ranked_singleton_fair_divergence
       p_t p_s (guarded_ranked_state arg_guard) rank).
     - intros U_t ρ_t U_s ρ_s
-        (_ & _ & _ & _ & Hlen).
+        (_ & _ & _ & _ & Hlen & _).
       destruct U_s as [|e_s U_s]; simpl in Hlen;
         first lia.
       destruct U_s as [|e_s' U_s]; simpl in Hlen;
         last lia.
       eexists; reflexivity.
     - intros U_t ρ_t U_s ρ_s I U_t' ρ_t' tr_t
-        (Hsim & Hsafe & Hguard & Hlen_t & Hlen_s)
+        (Hsim & Hsafe & Hguard & Hlen_t & Hlen_s & Hnofork_t & Hnofork_s)
         Hsteps _.
       destruct (open_msim_guarded_steps
         arg_guard Habi U_t ρ_t U_s ρ_s I U_t' ρ_t' tr_t
-        Hsim Hsafe Hsteps Hguard Hdomain Hreturns
-        (λ e σ e' σ' efs ev Hprim,
-          Hnofork_t e σ e' σ' efs (Some ev) Hprim))
+        Hsim Hsafe Hsteps Hguard Hdomain Hreturns Hnofork_t)
         as (U_s' & ρ_s' & J & tr_s & Hsrc & _ & Hsim').
       exists U_s', ρ_s', J, tr_s.
       split; first exact Hsrc.
@@ -1294,6 +1288,8 @@ Section open_meta_level_simulation.
       + rewrite (nofork_pool_steps_length
           p_s U_s ρ_s J U_s' ρ_s' tr_s Hnofork_s Hsrc).
         exact Hlen_s.
+      + eapply reachable_nofork_steps; eauto.
+      + eapply reachable_nofork_steps; eauto.
     - exact Hrank.
     - exact HR.
     - eapply fair_div_to_fair_div_coind; eauto.

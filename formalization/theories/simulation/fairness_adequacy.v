@@ -1120,10 +1120,8 @@ Lemma open_singleton_inner_guarded_step
     (Habi : guardedExternalRel
       (λ π v_t v_s, ext_rel π v_t v_s) arg_guard)
     p_t p_s σ_t σ_s e_t e_s e_t' σ_t' efs_t eo :
-  (∀ e0 σ0 e1 σ1 efs0 eo0,
-    prim_step p_t e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
-  (∀ e0 σ0 e1 σ1 efs0 eo0,
-    prim_step p_s e0 σ0 e1 σ1 efs0 eo0 → efs0 = []) →
+  reachable_nofork p_t [e_t] σ_t →
+  reachable_nofork p_s [e_s] σ_s →
   (∀ f K v, e_t = fill K (of_call f v) →
     p_t !! f = None → arg_guard v) →
   (∀ f, p_t !! f = None → p_s !! f = None) →
@@ -1152,7 +1150,8 @@ Lemma open_singleton_inner_guarded_step
       sim_expr Φ 0 e_t' e_s').
 Proof.
   intros Hnofork_t Hnofork_s Hguard Hdomain Hreturns Hprim Hsafe.
-  pose proof (Hnofork_t _ _ _ _ _ _ Hprim) as Hfork_t.
+  pose proof (reachable_nofork_now p_t [e_t] σ_t 0 _ _ _ _ _
+    Hnofork_t eq_refl Hprim) as Hfork_t.
   subst efs_t.
   iIntros "#Hfun SI Hpost Hinner".
   destruct eo as [ev|].
