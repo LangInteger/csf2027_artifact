@@ -36,7 +36,7 @@ Definition nv_ext_funcs : string → option (bool * ((state → Prop) * (state �
 Definition nv_e : expr := Val (LitV LitUnit).
 Definition nv_prog : prog := <["main" := ("x", nv_e)]> ∅.
 Definition nv_σ : state := state_init ∅.
-Definition nv_Q : state → Prop := λ _, True.
+Definition nv_Q : val → state → Prop := λ _ _, True.
 
 Lemma nv_log_rel `{!simpleGS Σ} : ⊢ log_rel nv_e nv_e.
 Proof. log_rel. iModIntro. iIntros (π) "_". sim_val. done. Qed.

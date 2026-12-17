@@ -37,6 +37,18 @@ instantiates `preservation_of_respecting_the_specs` on a concrete
 program, discharging every premise except the abstract external ABI,
 so a contradictory premise would break the build.
 
+## Postconditions see the return value
+
+The postcondition of `respecting_the_specs` has type
+`val → state → Prop`: the halting clause is
+`∀ v, hl_halted e = Some v → Q v m'`. Accordingly
+`build_target_specification Q_s v_t t` is
+`∃ v_s s, obs_val v_t v_s ∧ equivalence s t ∧ Q_s v_s s`; the
+target return value is related to the source one by `obs_val`
+(equal up to pointer values), which the guarded convergence lemma
+already provides. The paper's Def. 3 binds `v` in the halting case
+but does not pass it to `Q`.
+
 ## Legacy boundary
 
 `sheapGS_legacyExternalEqGS` in `primitive_laws.v` has two

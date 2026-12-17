@@ -1349,12 +1349,12 @@ Section specs.
   (** [respecting_the_specs] — CoInductive to capture potentially infinite execution.
       The three cases (internal step, halted, external call) are connected by conjunction:
       only the applicable case needs to hold at any given expression. *)
-  CoInductive respecting_the_specs (p : prog) (uid: uobj_id) : expr -> state -> (state -> Prop) -> Prop :=
+  CoInductive respecting_the_specs (p : prog) (uid: uobj_id) : expr -> state -> (val -> state -> Prop) -> Prop :=
     | rts_base : forall e m Q m',
       R_relation uid m m' false ->
       (* All three cases as a conjunction — only the applicable one matters *)
       ((forall (e' : expr) (m'' : state), hl_prim_step p e m' e' m'' -> respecting_the_specs p uid e' m'' Q)
-      /\ (not (eq (hl_halted e) None) -> Q m')
+      /\ (forall v, hl_halted e = Some v -> Q v m')
       /\ (forall fname argv is_casm (pre_spec : state -> Prop) m'' (post_spec : state -> Prop) vret e',
           hl_at_external p e = Some (fname, argv)
           -> Some (is_casm, (pre_spec, post_spec)) = ext_funcs fname
@@ -1390,10 +1390,10 @@ Section specs.
   (* =====================================================================================
                                    spec preservation
      ===================================================================================== *)
-  Definition build_target_specification (Q : state -> Prop) : state -> Prop :=
-    fun t_mem =>
-      exists s_mem,
-        equivalence s_mem t_mem /\ Q s_mem.
+  Definition build_target_specification (Q : val -> state -> Prop) : val -> state -> Prop :=
+    fun v_t t_mem =>
+      exists v_s s_mem,
+        obs_val v_t v_s /\ equivalence s_mem t_mem /\ Q v_s s_mem.
 
   Context `{!simpleGpreS Σ}.
   Context `{!simpleGS Σ}.
@@ -1706,20 +1706,20 @@ Section specs.
       hl_after_external (Some vret) e = Some e' ->
       spec_step p uid (e,m) (e',m').
 
-  Definition respecting_frame_prefix (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : state -> Prop) : Prop :=
+  Definition respecting_frame_prefix (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : val -> state -> Prop) : Prop :=
     exists m0,
       R_relation uid m m0 false /\
       (* halted -> Q *)
-      (not (eq (hl_halted e) None) -> Q m0).
+      (forall v, hl_halted e = Some v -> Q v m0).
 
   Definition respecting_the_specs_prefix
-    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : state -> Prop) : Prop :=
+    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : val -> state -> Prop) : Prop :=
       forall e' m',
         rtc (spec_step p uid) (e, m) (e', m') ->
         respecting_frame_prefix p uid e' m' Q.
 
   Lemma respecting_prefix_shift
-    (p : prog) (uid : uobj_id) (Q : state -> Prop)
+    (p : prog) (uid : uobj_id) (Q : val -> state -> Prop)
     (e0 e1 : expr) (m0 m1 : state) :
     respecting_the_specs_prefix p uid e0 m0 Q ->
     rtc (spec_step p uid) (e0, m0) (e1, m1) ->
@@ -1735,7 +1735,7 @@ Section specs.
       straightforward by cofix — each recursive call is guarded by the
       rts_base constructor. *)
   Lemma respecting_the_specs_prefix_implies_respecting
-    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : state -> Prop) :
+    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : val -> state -> Prop) :
     respecting_the_specs_prefix p uid e m Q ->
     respecting_the_specs p uid e m Q.
   Proof.
@@ -1764,7 +1764,7 @@ Section specs.
   (** Equivalence: coinductive ⟹ prefix.
       Requires R_relation with [false] to be deterministic. *)
   Lemma respecting_implies_prefix
-    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : state -> Prop) :
+    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : val -> state -> Prop) :
     (forall uid' m' m1 m2, R_relation uid' m' m1 false -> R_relation uid' m' m2 false -> m1 = m2) ->
     respecting_the_specs p uid e m Q ->
     respecting_the_specs_prefix p uid e m Q.
@@ -1886,7 +1886,7 @@ Section specs.
   (** Variant of [respecting_implies_prefix] using program_state preservation
       instead of universal R_relation determinism. *)
   Lemma respecting_implies_prefix_ps
-    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : state -> Prop)
+    (p : prog) (uid : uobj_id) (e : expr) (m : state) (Q : val -> state -> Prop)
     (Haxef : forall fname argv vret,
        loc_free argv -> after_external vret fname argv -> loc_free vret)
     (Hadd : forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid))
@@ -1985,12 +1985,12 @@ Section specs.
       target configuration. The cofix is guarded by [rts_base]. *)
   Lemma preservation_of_respecting_the_specs_gen
     (Inv : expr -> state -> Prop)
-    (p : prog) (uid : uobj_id) (Q_t : state -> Prop) :
+    (p : prog) (uid : uobj_id) (Q_t : val -> state -> Prop) :
     (forall e m, Inv e m -> closed (heap_by_uid uid) m) ->
     (forall e m e' m',
       Inv e m -> hl_prim_step p e m e' m' -> Inv e' m') ->
-    (forall e m,
-      Inv e m -> not (eq (hl_halted e) None) -> Q_t m) ->
+    (forall e m v,
+      Inv e m -> hl_halted e = Some v -> Q_t v m) ->
     (forall e m fname argv is_casm pre_spec m' post_spec vret e',
       Inv e m ->
       hl_at_external p e = Some (fname, argv) ->
@@ -2014,7 +2014,7 @@ Section specs.
       + intros e' m'' Hstep.
         apply SELF.
         eapply HInv_step; eauto.
-      + intros Hhalted.
+      + intros v Hhalted.
         eapply HInv_halt; eauto.
       + intros fname argv is_casm pre_spec m'' post_spec vret e'
                Hat Hext Hpre HR2 Hpost Hae Hafter.
@@ -4423,7 +4423,7 @@ Section specs.
   Qed.
 
   Lemma respecting_the_specs_prim_steps_halted
-    (p : prog) (uid : uobj_id) (Q : state -> Prop)
+    (p : prog) (uid : uobj_id) (Q : val -> state -> Prop)
     (e : expr) (σ : state) (v : val) (σ' : state) :
     respecting_the_specs p uid e σ Q →
     program_state heap_by_uid uid σ →
@@ -4434,7 +4434,7 @@ Section specs.
     (forall l k, In l (heap_by_uid uid) -> In (l +ₗ k) (heap_by_uid uid)) →
     (* e steps to of_val v in state σ' via a sequence of hl_prim_steps *)
     (rtc (fun '(e0, σ0) '(e1, σ1) => hl_prim_step p e0 σ0 e1 σ1) (e, σ) (of_val v, σ')) →
-    Q σ'.
+    Q v σ'.
   Proof.
     intros Hrts Hps Hwfe Hwfp Haxef Hadd Hsteps.
     remember (e, σ) as start eqn:Heq.
@@ -4451,7 +4451,7 @@ Section specs.
       assert (m' = σ') as ->.
       { eapply R_relation_ps_eq; [exact Hps_cur | exact HRmm]. }
       apply Hhalt.
-      unfold hl_halted. rewrite to_of_val. discriminate.
+      unfold hl_halted. rewrite to_of_val. reflexivity.
     - (* step case *)
       subst x.
       inversion Hrts as [? ? ? m' HRmm Hconj].
@@ -4998,7 +4998,7 @@ Section specs.
       forall v_s T_s σ_s_final J_s t_s,
         pool_steps p_s [language.of_call "main" #()] σ_s J_s
           (language.of_val v_s :: T_s) σ_s_final t_s →
-        Q_s σ_s_final).
+        Q_s v_s σ_s_final).
     { intros v_s T_s σ_s_final J_s t_s Hreach_s.
       (* With no forks, the pool stays singleton. Prove T_s = []. *)
       assert (HT_s_nil : T_s = []).
@@ -5078,11 +5078,10 @@ Section specs.
           split; [exact Hprim|]. split; [reflexivity|]. simpl. rewrite app_nil_r. reflexivity.
         * apply Pool_steps_refl.
     - (* Inv → halted → Q_t: use the guarded target-first convergence. *)
-      intros e m [Hps [Hwfe [Hglob (T & I0 & t0 & Hreach)]]] Hhalted.
+      intros e m v [Hps [Hwfe [Hglob (T & I0 & t0 & Hreach)]]] Hhalted.
       subst Q_t. unfold build_target_specification.
       unfold hl_halted in Hhalted.
-      destruct (to_val e) as [v|] eqn:Hval; [|contradiction].
-      apply of_to_val in Hval. subst e.
+      apply of_to_val in Hhalted. subst e.
       pose proof (no_fork_singleton_pool_tail p_t
         (language.of_call "main" #()) (of_val v)
         σ_t m I0 T t0 Hno_fork_t Hreach) as ->.
@@ -5094,8 +5093,8 @@ Section specs.
             Hreach_s' & Htrace' & Hobs' & Hglobs_obs).
       (* Use source_halting_gives_Q on the new source convergence *)
       pose proof (source_halting_gives_Q v_s' T_s' σ_s_final' J_s' t_s' Hreach_s') as HQ.
-      (* Witness with σ_s_final' *)
-      exists σ_s_final'. split.
+      (* Witness with the source return value and σ_s_final' *)
+      exists v_s', σ_s_final'. split; [exact Hobs'|]. split.
       + (* equivalence σ_s_final' m *)
         unfold equivalence. split.
         * (* globals names: σ_s_final' globals = σ_s globals = σ_t globals = m globals *)
