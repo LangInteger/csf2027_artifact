@@ -82,6 +82,7 @@ theories/simulang/simple_inv/lang_core.v
 theories/simulang/simple_inv/lang_core_helper.v
 theories/simulang/simple_inv/examples/reval_nonvacuity.v
 theories/simulang/simple_inv/noninterference_simulang.v
+theories/simulang/simple_inv/noninterference_spec.v
 
 
 
