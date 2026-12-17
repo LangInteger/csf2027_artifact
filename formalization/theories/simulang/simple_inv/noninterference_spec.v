@@ -28,6 +28,7 @@ From simuliris.simulation Require Import language.
 From simuliris.simulang Require Import lang notation tactics class_instances.
 From simuliris.simulang Require Import behavior_extn.
 From simuliris.simulang.simple_inv Require Import inv adequacy_extn lang_core.
+From simuliris.simulang.simple_inv Require Import noninterference_simulang.
 From iris.prelude Require Import options.
 
 Section ni_spec.
@@ -184,5 +185,80 @@ Section ni_spec.
     eapply (preservation_of_two_run_properties LowOut σ1 σ1 σ2 σ2); try done.
     intros w1 s1 w2 s2 Hsp1 Hsp2.
     eapply Hni; [exact (conj Hi1 (conj Hps1 Hs1))|exact (conj Hi2 (conj Hps2 Hs2))|done|done|done].
+  Qed.
+  (** On pointer-free values, [obs_val] is equality. *)
+  Lemma obs_val_loc_free_eq v1 v2 : loc_free v1 → obs_val v1 v2 → v1 = v2.
+  Proof.
+    revert v2. induction v1 as [[]| | |]; intros [[]| | |]; simpl;
+      naive_solver.
+  Qed.
+
+  (** Direct low-equivalence of two outcomes: return values and the low
+      global cells present in both runs agree up to pointer values.  By
+      [obs_val_loc_free_eq], pointer-free observations must be equal. *)
+  Definition low_eq (L : gset string) (v1 : val) (σ1 : state) (v2 : val) (σ2 : state) : Prop :=
+    obs_val v1 v2 ∧
+    ∀ n, n ∈ L → n ∈ σ1.(globals) → n ∈ σ2.(globals) →
+      ∀ ls1 w1 ls2 w2,
+        σ1.(heap) !! global_loc n = Some (ls1, w1) →
+        σ2.(heap) !! global_loc n = Some (ls2, w2) →
+        obs_val w1 w2.
+
+  Lemma strongest_post_program_state σ w s :
+    program_state heap_by_uid uid σ →
+    strongest_post p_s e_s σ w s →
+    program_state heap_by_uid uid s.
+  Proof using Habi Hadd Hwf_s.
+    intros Hps Hsp. destruct Hwf_s as [Hwfe Hwfp].
+    exact (proj1 (program_state_preserved_by_hl_steps heap_by_uid uid p_s
+      Habi Hadd Hwfp (e_s, σ) (of_val w, s) Hsp (conj Hps Hwfe))).
+  Qed.
+
+  (** A target global cell matched by [equivalence] to a source state
+      that satisfies [program_state]: the source cell exists and the
+      values are [obs_val]-related. *)
+  Lemma equivalence_global_cell s t n ls_t w_t :
+    program_state heap_by_uid uid s →
+    equivalence s t → n ∈ t.(globals) →
+    t.(heap) !! global_loc n = Some (ls_t, w_t) →
+    ∃ ls_s w_s, s.(heap) !! global_loc n = Some (ls_s, w_s) ∧ obs_val w_t w_s.
+  Proof.
+    intros (_ & _ & _ & Hgl) [Hgeq Hobs] Hn Ht.
+    rewrite -Hgeq in Hn.
+    pose proof (Hgl n Hn) as Hdom. apply elem_of_dom in Hdom as [[ls_s w_s] Hs].
+    destruct (Hobs n Hn ls_s w_s Hs) as (ls' & w' & Ht' & Hov).
+    rewrite Ht in Ht'. injection Ht' as <- <-. eauto.
+  Qed.
+
+  (** Noninterference stated directly on the target: if the source keeps
+      return values and low globals [obs_val]-equal (in particular, equal
+      on pointer-free data), so does the target. *)
+  Corollary preservation_of_noninterference_direct LowIn L :
+    ni_final p_s e_s ni_spec_init LowIn (low_eq L) →
+    ni_final p_t e_t ni_spec_init LowIn (low_eq L).
+  Proof using All.
+    intros Hni σ1 σ2 Hi1 Hi2 Hlow v1 t1 v2 t2 Hr1 Hr2.
+    destruct Hi1 as (Hii1 & Hps1 & Hs1), Hi2 as (Hii2 & Hps2 & Hs2).
+    destruct (preservation_of_two_run_properties
+      (λ w1 s1 w2 s2, low_eq L w1 s1 w2 s2 ∧
+         program_state heap_by_uid uid s1 ∧ program_state heap_by_uid uid s2)
+      σ1 σ1 σ2 σ2 Hs1 Hs2 Hii1 Hii2 Hps1 Hps2) with v1 t1 v2 t2
+      as (w1 & s1 & w2 & s2 & Hov1 & Heq1 & Hov2 & Heq2 & [Hvw Hgw] & Hpss1 & Hpss2);
+      [|done|done|].
+    { intros w1 s1 w2 s2 Hsp1 Hsp2. split_and!.
+      - eapply Hni; [exact (conj Hii1 (conj Hps1 Hs1))|exact (conj Hii2 (conj Hps2 Hs2))|done|done|done].
+      - exact (strongest_post_program_state σ1 w1 s1 Hps1 Hsp1).
+      - exact (strongest_post_program_state σ2 w2 s2 Hps2 Hsp2). }
+    split.
+    - etrans; [exact Hov1|]. etrans; [exact Hvw|]. by apply obs_val_sym.
+    - intros n HnL Hn1 Hn2 ls1 x1 ls2 x2 Ht1 Ht2.
+      destruct (equivalence_global_cell s1 t1 n ls1 x1 Hpss1 Heq1 Hn1 Ht1)
+        as (ls1' & y1 & Hs1' & Hxy1).
+      destruct (equivalence_global_cell s2 t2 n ls2 x2 Hpss2 Heq2 Hn2 Ht2)
+        as (ls2' & y2 & Hs2' & Hxy2).
+      assert (Hn1' : n ∈ s1.(globals)) by (destruct Heq1 as [-> _]; done).
+      assert (Hn2' : n ∈ s2.(globals)) by (destruct Heq2 as [-> _]; done).
+      pose proof (Hgw n HnL Hn1' Hn2' _ _ _ _ Hs1' Hs2') as Hy.
+      etrans; [exact Hxy1|]. etrans; [exact Hy|]. by apply obs_val_sym.
   Qed.
 End ni_spec.
