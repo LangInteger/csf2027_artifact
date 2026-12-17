@@ -18,9 +18,10 @@
     - termination sensitivity ([respecting_the_specs] is a partial-
       correctness property);
     - ∀∃ (possibilistic) properties;
-    - direct statements about target states: the target property is only
-      as strong as [equivalence] (pointer values and global cells whose
-      lock states differ are unconstrained). *)
+    - direct statements about pointer-valued data: the target property
+      is only as strong as [equivalence], and [obs_val] relates any two
+      pointers.  On pointer-free values [obs_val] is equality, so
+      low-equivalences over pointer-free globals transfer exactly. *)
 From stdpp Require Import gmap.
 From iris.proofmode Require Import proofmode.
 From simuliris.simulation Require Import language.

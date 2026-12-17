@@ -1376,16 +1376,23 @@ Section specs.
   Definition wf_mapping : Prop :=
     heap_s ⊆ dom mapping.
 
+  (** Every source global cell has a target counterpart holding an
+      [obs_val]-related value.  Lock states are not compared: the
+      simulation relates the values whatever the two lock states are. *)
+  Definition globals_obs (t_mem : state) (s_mem : state) : Prop :=
+    ∀ n, n ∈ s_mem.(globals) →
+      ∀ ls v_s,
+        s_mem.(heap) !! (global_loc n) = Some (ls, v_s) →
+        ∃ ls_t v_t,
+          t_mem.(heap) !! (global_loc n) = Some (ls_t, v_t) ∧
+          obs_val v_t v_s.
+
   (** Equivalence between source and target states:
       - Same set of global variable names
-      - Values at global locations are observationally equivalent *)
+      - Every source global cell has a target counterpart with an
+        observationally equivalent value (any lock states) *)
   Definition equivalence (s_mem : state) (t_mem : state): Prop :=
-    s_mem.(globals) = t_mem.(globals) ∧
-    ∀ n, n ∈ s_mem.(globals) →
-      ∀ ls v_s v_t,
-        s_mem.(heap) !! (global_loc n) = Some (ls, v_s) →
-        t_mem.(heap) !! (global_loc n) = Some (ls, v_t) →
-        obs_val v_t v_s.
+    s_mem.(globals) = t_mem.(globals) ∧ globals_obs t_mem s_mem.
 
   (* =====================================================================================
                                    spec preservation
@@ -4472,13 +4479,13 @@ Section specs.
   Lemma state_interp_globals_obs_val
       `{!simpleGS Σ}
       (p_t p_s : prog) (σ_t σ_s : state) (T : list expr)
-      (n : string) (ls : lock_state) (v_t v_s : val) :
+      (n : string) (ls : lock_state) (v_s : val) :
     n ∈ σ_s.(globals) →
     σ_s.(heap) !! (global_loc n) = Some (ls, v_s) →
-    σ_t.(heap) !! (global_loc n) = Some (ls, v_t) →
-    state_interp p_t σ_t p_s σ_s T ⊢ ⌜obs_val v_t v_s⌝.
+    state_interp p_t σ_t p_s σ_s T ⊢
+      ⌜∃ ls_t v_t, σ_t.(heap) !! (global_loc n) = Some (ls_t, v_t) ∧ obs_val v_t v_s⌝.
   Proof.
-    intros Hn Hs Ht.
+    intros Hn Hs.
     iIntros "(_ & _ & Hσ_t & Hσ_s & Hsi)".
     iDestruct "Hsi" as (L) "[Hbij Hgb]".
     rewrite /globalbij_interp.
@@ -4500,8 +4507,8 @@ Section specs.
       as (st' v_t') "(%Ht_lookup & _ & Hval_rel)".
     { exact Hs. }
     { intros q HP. simpl in HP. exists 1%Qp. split; [exact HP | done]. }
-    rewrite Ht in Ht_lookup. injection Ht_lookup as <- <-.
-    iApply gen_val_rel_obs. iExact "Hval_rel".
+    iDestruct (gen_val_rel_obs with "Hval_rel") as %Hobs.
+    iPureIntro. eauto.
   Qed.
 
   (** Admit-free initialization of the guarded REVAL simulation.
@@ -4540,11 +4547,10 @@ Section specs.
           state_interp
             (<["main":=(x,e_t)]> p) σ_t''
             (<["main":=(x,e_s)]> p) σ_s'' T_s'' -∗
-          ∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
+          ∀ (n : string) (ls : lock_state) (v_s0 : val),
             ⌜n ∈ σ_s''.(globals)⌝ -∗
             ⌜σ_s''.(heap) !! (global_loc n) = Some (ls, v_s0)⌝ -∗
-            ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
-            ⌜obs_val v_t0 v_s0⌝))%I).
+            ⌜∃ ls_t v_t0, σ_t''.(heap) !! (global_loc n) = Some (ls_t, v_t0) ∧ obs_val v_t0 v_s0⌝))%I).
   Proof using All.
     intros Hpwf Hfree HLog_rel Hreturns.
     eapply isat_intro.
@@ -4618,11 +4624,11 @@ Section specs.
           iApply gen_val_rel_obs. iExact "Hext".
         * iModIntro.
           iIntros (σ_t'' σ_s'' T_s'') "HSI".
-          iIntros (n ls v_t0 v_s0) "%Hn %Hs0 %Ht0".
+          iIntros (n ls v_s0) "%Hn %Hs0".
           iApply (state_interp_globals_obs_val
             (<["main":=(x,e_t)]> p) (<["main":=(x,e_s)]> p)
-            σ_t'' σ_s'' T_s'' n ls v_t0 v_s0
-            Hn Hs0 Ht0 with "HSI").
+            σ_t'' σ_s'' T_s'' n ls v_s0
+            Hn Hs0 with "HSI").
   Qed.
 
   (** Fresh-ghost coherence for rank-free divergence: the initializer
@@ -4655,11 +4661,10 @@ Section specs.
             ext_rel 0 v_t' v_s' -∗ ⌜obs_val v_t' v_s'⌝) ∗
           (□ ∀ (σ_t'' σ_s'' : state) (T_s'' : list expr),
             state_interp p_t σ_t'' p_s σ_s'' T_s'' -∗
-            ∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
+            ∀ (n : string) (ls : lock_state) (v_s0 : val),
               ⌜n ∈ σ_s''.(globals)⌝ -∗
               ⌜σ_s''.(heap) !! (global_loc n) = Some (ls, v_s0)⌝ -∗
-              ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
-              ⌜obs_val v_t0 v_s0⌝))%I) :
+              ⌜∃ ls_t v_t0, σ_t''.(heap) !! (global_loc n) = Some (ls_t, v_t0) ∧ obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
     (∀ f arg ret, loc_free arg →
       after_external ret f arg → loc_free ret) →
@@ -4680,11 +4685,7 @@ Section specs.
             (of_val v_s :: T_s) σ_s' tr_s ∧
           TraceRel tr_t tr_s ∧
           obs_val v_t v_s ∧
-          (∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
-            n ∈ σ_s'.(globals) →
-            σ_s'.(heap) !! (global_loc n) = Some (ls, v_s0) →
-            σ_t'.(heap) !! (global_loc n) = Some (ls, v_t0) →
-            obs_val v_t0 v_s0).
+          globals_obs σ_t' σ_s'.
   Proof.
     intros Hmain Hreturns Hadd Hwf Hdomain
       σ_t σ_s Hinit Hstate Hsafe.
@@ -4703,11 +4704,10 @@ Section specs.
       ext_rel 0 v_t' v_s' -∗ ⌜obs_val v_t' v_s'⌝) ∗
       (□ ∀ (σ_t'' σ_s'' : state) (T_s'' : list expr),
         state_interp p_t σ_t'' p_s σ_s'' T_s'' -∗
-        ∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
+        ∀ (n : string) (ls : lock_state) (v_s0 : val),
           ⌜n ∈ σ_s''.(globals)⌝ -∗
           ⌜σ_s''.(heap) !! (global_loc n) = Some (ls, v_s0)⌝ -∗
-          ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
-          ⌜obs_val v_t0 v_s0⌝))%I).
+          ⌜∃ ls_t v_t0, σ_t''.(heap) !! (global_loc n) = Some (ls_t, v_t0) ∧ obs_val v_t0 v_s0⌝))%I).
     assert (Hopen :
       open_msim_guarded (sat:=sat_frame (sat:=isat) F)
         p_t p_s loc_free
@@ -4762,13 +4762,8 @@ Section specs.
       rewrite /sat_frame /F.
       iIntros "((Hvalobs & _) & (_ & Hval))".
       iApply ("Hvalobs" with "Hval"). }
-    assert (Hglobals : ∀ (n : string) (ls : lock_state)
-        (v_t0 v_s0 : val),
-      n ∈ σ_s2.(globals) →
-      σ_s2.(heap) !! (global_loc n) = Some (ls, v_s0) →
-      σ_t'.(heap) !! (global_loc n) = Some (ls, v_t0) →
-      obs_val v_t0 v_s0).
-    { intros n ls v_t0 v_s0 Hn Hs0 Ht0.
+    assert (Hglobals : globals_obs σ_t' σ_s2).
+    { intros n Hn ls v_s0 Hs0.
       eapply sat_elim, sat_mono, Hret.
       rewrite /sat_frame /F.
       iIntros "((_ & Hglobobs) & (HSI & _))".
@@ -4882,11 +4877,7 @@ Section specs.
             (of_val v_s :: T_s) σ_s' tr_s ∧
           TraceRel tr_t tr_s ∧
           obs_val v_t v_s ∧
-          (∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
-            n ∈ σ_s'.(globals) →
-            σ_s'.(heap) !! (global_loc n) = Some (ls, v_s0) →
-            σ_t'.(heap) !! (global_loc n) = Some (ls, v_t0) →
-            obs_val v_t0 v_s0).
+          globals_obs σ_t' σ_s'.
   Proof using All.
     intros Hpwf Hfree Hrel Hreturns Hadd Hwf
       σ_t σ_s Hinit Hstate Hsafe.
@@ -5101,9 +5092,8 @@ Section specs.
           rewrite (globals_preserved_by_pool_steps _ _ _ _ _ _ _ Hreach_s').
           destruct HInit_state as (gs & Hgs_wf & Hσt & Hσs).
           subst σ_t σ_s. simpl. symmetry. exact Hglob.
-        * (* obs_val at global locations from Hglobs_obs *)
-          intros n Hn ls v_s0 v_t0 Hs_lookup Ht_lookup.
-          eapply Hglobs_obs; eauto.
+        * (* every source global cell has an obs_val-related target cell *)
+          exact Hglobs_obs.
       + exact HQ.
     - (* Inv preserved by external calls *)
       intros e m fname argv is_casm pre_spec m' post_spec vret e'
@@ -5275,11 +5265,10 @@ Section fresh_guarded_fairness.
               ext_rel 0 v_t' v_s' -∗ ⌜obs_val v_t' v_s'⌝) ∗
             (□ ∀ (σ_t'' σ_s'' : state) (T_s'' : list expr),
               state_interp p_t σ_t'' p_s σ_s'' T_s'' -∗
-              ∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
+              ∀ (n : string) (ls : lock_state) (v_s0 : val),
                 ⌜n ∈ σ_s''.(globals)⌝ -∗
                 ⌜σ_s''.(heap) !! (global_loc n) = Some (ls, v_s0)⌝ -∗
-                ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
-                ⌜obs_val v_t0 v_s0⌝))%I) :
+                ⌜∃ ls_t v_t0, σ_t''.(heap) !! (global_loc n) = Some (ls_t, v_t0) ∧ obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
     prog_no_alloc p_s →
     (∀ f arg ret, loc_free arg →
@@ -5358,11 +5347,10 @@ Section fresh_guarded_fairness.
               ext_rel 0 v_t' v_s' -∗ ⌜obs_val v_t' v_s'⌝) ∗
             (□ ∀ (σ_t'' σ_s'' : state) (T_s'' : list expr),
               state_interp p_t σ_t'' p_s σ_s'' T_s'' -∗
-              ∀ (n : string) (ls : lock_state) (v_t0 v_s0 : val),
+              ∀ (n : string) (ls : lock_state) (v_s0 : val),
                 ⌜n ∈ σ_s''.(globals)⌝ -∗
                 ⌜σ_s''.(heap) !! (global_loc n) = Some (ls, v_s0)⌝ -∗
-                ⌜σ_t''.(heap) !! (global_loc n) = Some (ls, v_t0)⌝ -∗
-                ⌜obs_val v_t0 v_s0⌝))%I) :
+                ⌜∃ ls_t v_t0, σ_t''.(heap) !! (global_loc n) = Some (ls_t, v_t0) ∧ obs_val v_t0 v_s0⌝))%I) :
     p_s !! "main" = Some fn_s →
     prog_no_alloc p_s →
     (∀ f arg ret, loc_free arg →
