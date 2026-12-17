@@ -21,7 +21,6 @@ theories/simulation/fairness_adequacy.v
 theories/simulation/adequacy_extn.v
 theories/simulation/lifting.v
 theories/simulation/gen_log_rel.v
-theories/simulation/noninterference.v
 
 theories/playground/fixpoints.v
 theories/playground/language.v
@@ -81,8 +80,7 @@ theories/base_logic/gen_heap_bij.v
 theories/simulang/simple_inv/lang_core.v
 theories/simulang/simple_inv/lang_core_helper.v
 theories/simulang/simple_inv/examples/reval_nonvacuity.v
-theories/simulang/simple_inv/noninterference_simulang.v
-theories/simulang/simple_inv/noninterference_spec.v
+theories/simulang/simple_inv/noninterference.v
 
 
 
