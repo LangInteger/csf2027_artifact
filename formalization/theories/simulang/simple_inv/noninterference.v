@@ -65,6 +65,13 @@ Definition low_eq (L : gset string) (v1 : val) (σ1 : state) (v2 : val) (σ2 : s
 Definition run_out (q : prog) σ v s tr : Prop :=
   ∃ I T, pool_steps q [language.of_call "main" #()] σ I (of_val v :: T) s tr.
 
+(** The textbook input relation: both runs start from initial global
+    memories over the same variables that agree on the low ones in [L];
+    the other (high) globals may differ arbitrarily. *)
+Definition low_in (L : gset string) (σ1 σ2 : state) : Prop :=
+  ∃ gs1 gs2, σ1 = state_init gs1 ∧ σ2 = state_init gs2 ∧
+    dom gs1 = dom gs2 ∧ ∀ n, n ∈ L → gs1 !! n = gs2 !! n.
+
 (** Termination-sensitive noninterference, ∀∀ form. *)
 Definition noninterference (q : prog) (Init : state → Prop)
     (LowIn : state → state → Prop) (L : gset string) : Prop :=
@@ -231,4 +238,12 @@ Section noninterference.
       eapply (Hterm σ1 σ2 Hi1 Hi2 Hlow); [by eauto|].
       exact (target_div_matched σ2 Hi2 Hdiv).
   Qed.
+
+  (** Textbook form, the same [L] on both sides: if equal low inputs give
+      equal low outputs (return value, low globals, external trace,
+      termination) in the source, the same holds in the target. *)
+  Corollary preservation_of_noninterference_low L :
+    noninterference p_s ni_init (low_in L) L →
+    noninterference p_t ni_init (low_in L) L.
+  Proof using All. apply preservation_of_noninterference. Qed.
 End noninterference.
