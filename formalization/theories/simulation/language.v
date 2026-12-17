@@ -67,12 +67,6 @@ Section language_mixin.
       (p !! f = None 
         ∧ ∃ v', after_external v' f v ∧ e2 = of_class (ExprVal v') ∧ σ2 = σ1 ∧ efs = [] ∧ ext_event = Some (ExtEvent f v v'));
 
-    (** external call should be deterministic *)
-    mixin_after_external_det f v v1 v2 :
-      after_external v1 f v →
-      after_external v2 f v →
-      v1 = v2;
-
     mixin_non_pointer_det v:
       non_pointer v = True \/ non_pointer v = False;
 
@@ -236,11 +230,6 @@ Section language.
     subst_map xs1 e = subst_map xs2 e.
   Proof. apply language_mixin. Qed.
     
-  Lemma after_external_det f v v1 v2 :
-      after_external v1 f v →
-      after_external v2 f v →
-      v1 = v2.
-  Proof. apply language_mixin. Qed. 
 
   Lemma subst_map_subst_map xs ys e :
     subst_map xs (subst_map ys e) = subst_map (ys ∪ xs) e.

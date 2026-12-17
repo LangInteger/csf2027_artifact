@@ -64,9 +64,12 @@ typeclass search; it **does not make old theorems sound**.
 `Print Assumptions log_rel_adequacy_main` explicitly reports
 `sheapGS_legacyExternalEqGS_obligation_1` and `_2`, whereas
 `Print Assumptions fresh_log_rel_guarded_main_prog_ref` does not.
-The latter still uses the external transition abstractions
-`after_external` / `after_external_det` and the library's
-constructive indefinite description principle.
+The latter still uses the abstract external-return relation
+`after_external` and the library's constructive indefinite
+description principle. External calls are not assumed to be
+deterministic: corresponding source and target calls are related by
+receiving the same return value (`EvRel`), which the simulation
+enforces.
 
 ## Existing consumers and migration constraints
 

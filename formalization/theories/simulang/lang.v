@@ -60,10 +60,6 @@ Inductive val :=
 
 Parameter after_external : val → fname → val → Prop.
 
-Axiom after_external_det : ∀ f v v1 v2,
-    after_external v1 f v →
-    after_external v2 f v →
-    v1 = v2.
   
 Definition non_pointer: val → Prop :=
   λ v, match v with
@@ -1299,7 +1295,6 @@ Proof.
         econstructor; eauto.
       * destruct Hext as (Hnone & v' & Hafter & -> & -> & -> & ->). cbn.
         econstructor; eauto.
-  - eapply after_external_det.
   - eapply non_pointer_det.
   - eapply subst_map_empty.
   - eapply subst_map_subst_map.
