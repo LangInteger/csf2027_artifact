@@ -8,8 +8,14 @@
     run of [main]:
     - the return value,
     - the final value of every low global ([L]),
-    - the trace of external calls (function, argument, return value),
+    - the requests it sends to the environment (external calls:
+      function and argument),
     - whether the run terminates.
+    The answers of the environment (return values of external calls)
+    are inputs, not secrets: external functions may be stateful or
+    nondeterministic, and two runs are only required to look the same as
+    long as the environment has answered them identically
+    ([same_requests]).
     Values are compared by [obs_val], i.e. equal on their pointer-free
     parts ([obs_val_loc_free_eq]); pointer bits are not observable.
 
@@ -72,13 +78,40 @@ Definition low_in (L : gset string) (σ1 σ2 : state) : Prop :=
   ∃ gs1 gs2, σ1 = state_init gs1 ∧ σ2 = state_init gs2 ∧
     dom gs1 = dom gs2 ∧ ∀ n, n ∈ L → gs1 !! n = gs2 !! n.
 
-(** Termination-sensitive noninterference, ∀∀ form. *)
+(** Two external-call traces send the same requests as long as the
+    environment has answered identically: corresponding calls target the
+    same function with the same argument, and once the answers diverge
+    nothing more is required.  Under identical answers the traces are
+    equal ([same_requests_responses_eq]). *)
+Fixpoint same_requests (t1 t2 : trace (val:=val)) : Prop :=
+  match t1, t2 with
+  | [], [] => True
+  | e1 :: t1', e2 :: t2' =>
+      ee_fn e1 = ee_fn e2 ∧ ee_arg e1 = ee_arg e2 ∧
+      (ee_ret e1 = ee_ret e2 → same_requests t1' t2')
+  | _, _ => False
+  end.
+
+(** The environment's answers along a trace. *)
+Definition responses (t : trace (val:=val)) : list val := ee_ret <$> t.
+
+Lemma same_requests_responses_eq t1 t2 :
+  same_requests t1 t2 → responses t1 = responses t2 → t1 = t2.
+Proof.
+  revert t2. induction t1 as [|[f1 a1 r1] t1 IH]; intros [|[f2 a2 r2] t2]; simpl; try done.
+  intros (? & ? & Hrest) [= ? Hr]; subst. f_equal. by apply IH; [apply Hrest|].
+Qed.
+
+(** Termination-sensitive noninterference, ∀∀ form, relative to the
+    environment's answers. *)
 Definition noninterference (q : prog) (Init : state → Prop)
     (LowIn : state → state → Prop) (L : gset string) : Prop :=
-  (* terminating runs: same observations *)
+  (* terminating runs: the same requests while the environment answers
+     alike, and the same low outputs if it answered alike throughout *)
   (∀ σ1 σ2, Init σ1 → Init σ2 → LowIn σ1 σ2 →
     ∀ v1 s1 tr1 v2 s2 tr2, run_out q σ1 v1 s1 tr1 → run_out q σ2 v2 s2 tr2 →
-      low_eq L v1 s1 v2 s2 ∧ tr1 = tr2) ∧
+      same_requests tr1 tr2 ∧
+      (responses tr1 = responses tr2 → low_eq L v1 s1 v2 s2)) ∧
   (* termination: if one run returns, no low-equivalent run diverges *)
   (∀ σ1 σ2, Init σ1 → Init σ2 → LowIn σ1 σ2 →
     (∃ v s tr, run_out q σ1 v s tr) →
@@ -221,8 +254,9 @@ Section noninterference.
         as (w1 & s1 & Hrs1 & Hov1 & Heq1 & Hpss1).
       destruct (target_run_matched σ2 v2 t2 tr2 Hi2 Hr2)
         as (w2 & s2 & Hrs2 & Hov2 & Heq2 & Hpss2).
-      destruct (Hni σ1 σ2 Hi1 Hi2 Hlow _ _ _ _ _ _ Hrs1 Hrs2) as [[Hvw Hgw] Htr].
-      split; [split|exact Htr].
+      destruct (Hni σ1 σ2 Hi1 Hi2 Hlow _ _ _ _ _ _ Hrs1 Hrs2) as [Hreq Hout].
+      split; [exact Hreq|]. intros Hresp.
+      destruct (Hout Hresp) as [Hvw Hgw]. split.
       + etrans; [exact Hov1|]. etrans; [exact Hvw|]. by apply obs_val_sym.
       + intros n HnL Hn1 Hn2 ls1 x1 ls2 x2 Ht1 Ht2.
         destruct (equivalence_global_cell s1 t1 n ls1 x1 Hpss1 Heq1 Hn1 Ht1)
@@ -240,8 +274,8 @@ Section noninterference.
   Qed.
 
   (** Textbook form, the same [L] on both sides: if equal low inputs give
-      equal low outputs (return value, low globals, external trace,
-      termination) in the source, the same holds in the target. *)
+      equal low outputs (return value, low globals, requests to the
+      environment, termination) in the source, the same holds in the target. *)
   Corollary preservation_of_noninterference_low L :
     noninterference p_s ni_init (low_in L) L →
     noninterference p_t ni_init (low_in L) L.
